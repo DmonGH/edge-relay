@@ -66,6 +66,19 @@ jobs:
       - name: Core tests on Windows, with the real speech model
         working-directory: app
         run: cargo test --release -p edge-relay-core -- --nocapture voice
+      - name: How the speech library was built
+        if: always()
+        shell: bash
+        run: |
+          for d in app/target/release/build/whisper-rs-sys-*/out/build; do
+            [ -f "$d/CMakeCache.txt" ] || continue
+            echo "== $d"
+            grep -E "^(CMAKE_BUILD_TYPE|CMAKE_C_FLAGS|CMAKE_CXX_FLAGS|CMAKE_GENERATOR|CMAKE_C_COMPILER|GGML_[A-Z0-9_]+|WHISPER_[A-Z0-9_]+)[:=]" "$d/CMakeCache.txt" | grep -v ADVANCED | sort
+            v=$(find "$d" -name "ggml-cpu.vcxproj" | head -1)
+            [ -n "$v" ] && grep -E "<(Optimization|InlineFunctionExpansion|EnableEnhancedInstructionSet|AdditionalOptions|PreprocessorDefinitions|RuntimeLibrary|BasicRuntimeChecks|WholeProgramOptimization)>" "$v" | sed 's/^ *//' | sort | uniq -c
+            find "$d" -name "*.lib" | head -20
+          done
+          env | grep -E "^(CMAKE_|GGML_|WHISPER_|CFLAGS|CXXFLAGS|CL=|_CL_)" || echo "no build variables in the environment"
       - name: Build the installer
         working-directory: app
         run: npx --yes @tauri-apps/cli@2 build
