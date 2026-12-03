@@ -74,6 +74,7 @@
       '<button type="button" class="ask-btn ask-deny" data-act="deny">Deny</button>' +
       '<button type="button" class="ask-btn ask-later" data-act="terminal">Ask in terminal</button>' +
       '</div>' +
+      '<div class="next" hidden></div>' +
       '<div class="reader" hidden><div class="reader-head"><div><div class="reader-name"></div><div class="reader-state"></div></div>' +
       '<button type="button" class="reader-close" aria-label="Close">Close</button></div><div class="reader-body"></div></div></div>';
     const canvas = el.querySelector('canvas');
@@ -104,6 +105,13 @@
       el.classList.add('is-home');
       window.RelayChat.decorateHome(el.querySelector('.tile-face'));
     }
+    tile.next = el.querySelector('.next');
+    tile.next.addEventListener('click', (e) => {
+      const b = e.target.closest('.next-chip');
+      if (!b || b.classList.contains('is-sent')) return;
+      tile.next.querySelectorAll('.next-chip').forEach((x) => x.classList.add(x === b ? 'is-sent' : 'is-gone'));
+      window.RelayChat.send(b.textContent);
+    });
     tile.ask.addEventListener('click', (e) => onDecide(tile, e));
     tile.reader.querySelector('.reader-close').addEventListener('click', () => closeReader(tile));
     dragScroll(tile.reader.querySelector('.reader-body'));
@@ -195,6 +203,7 @@
     if (id === openId) return;
     openId = id;
     applyOpen();
+    feed();
   }
 
   track.addEventListener('scroll', showDots, { passive: true });
@@ -285,7 +294,10 @@
     }
 
     if (s.status === 'working') {
-      const text = activityText(s) || (prev.activity ? '' : s.lastPrompt ? 'Thinking about: ' + s.lastPrompt : '');
+      // Beside its own open conversation the face does not repeat what was asked: it says what is being done.
+      const side = besideOf(tile);
+      const idle = side ? side.doing || 'Thinking it through' : s.lastPrompt ? 'Thinking about: ' + s.lastPrompt : '';
+      const text = activityText(s) || (prev.activity ? '' : idle);
       // The line over the character changes at a reading pace, however fast the tools go by.
       if (text && text !== prev.activity && t - (prev.activityAt || 0) >= ACTIVITY_MS) {
         prev.activityAt = t;
@@ -313,6 +325,34 @@
     prev.status = s.status;
     prev.prompt = s.lastPrompt;
     prev.question = q;
+  }
+
+  const besideOf = (tile) => (window.RelayChat && tile.id === openId ? window.RelayChat.beside(tile.id) : null);
+
+  /** A finished turn beside its open conversation: the answer is already there to read, so the face offers what to say next. */
+  function showNext(tile, s) {
+    const side = s.status === 'done' && !s.approval ? besideOf(tile) : null;
+    tile.resting = !!side; // the character alone, at ease, with room above it
+    tile.el.classList.toggle('is-resting', tile.resting);
+    const list = side ? side.next : [];
+    const key = list.join('\u0001');
+    if (key === tile.nextKey) return;
+    tile.nextKey = key;
+    tile.next.hidden = !list.length;
+    tile.next.textContent = '';
+    if (!list.length) return;
+    const head = document.createElement('div');
+    head.className = 'next-head';
+    head.textContent = 'Say next';
+    tile.next.append(head);
+    list.forEach((text, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'next-chip';
+      b.style.animationDelay = i * 70 + 'ms';
+      b.textContent = text;
+      tile.next.append(b);
+    });
   }
 
   function showAsk(tile, s) {
@@ -358,6 +398,7 @@
       if (!tile) continue;
       if (tile.wasm) feedTile(tile, s);
       showAsk(tile, s);
+      showNext(tile, s);
       if (!tile.reader.hidden) fillReader(tile);
       tile.el.classList.toggle('is-own', !!(window.RelayChat && window.RelayChat.isOwn(s.id)));
     }
@@ -446,7 +487,7 @@
       track.classList.remove('is-dragging');
     };
     c.addEventListener('pointerdown', (e) => {
-      if (e.button || tile.pointer || e.target.closest('.ask, .reader, .home-ui')) return;
+      if (e.button || tile.pointer || e.target.closest('.ask, .next, .reader, .home-ui')) return;
       tile.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: 'tap', scroll: track.scrollLeft, mouse: e.pointerType === 'mouse' };
       if (tile.pointer.mouse) {
         try {
@@ -471,7 +512,7 @@
     let finger = null;
     c.addEventListener('touchstart', (e) => {
       const f = e.changedTouches[0];
-      finger = e.target.closest('.ask, .reader, .home-ui') ? null : { id: f.identifier, x: f.clientX, y: f.clientY };
+      finger = e.target.closest('.ask, .next, .reader, .home-ui') ? null : { id: f.identifier, x: f.clientX, y: f.clientY };
     }, { passive: true });
     c.addEventListener('touchend', (e) => {
       const f = [...e.changedTouches].find((x) => finger && x.identifier === finger.id);
@@ -562,6 +603,7 @@
     if (!tile || !tile.wasm) return;
     tile.talking = mode === 1;
     if (tile.id === HOME) wake();
+    if (tile.id === HOME && mode) track.scrollLeft = 0;
     if (mode) {
       args(tile.wasm, POD_ID);
       tile.wasm.pw_follow(now()); // its room first: the voice scenes open from there
@@ -614,8 +656,8 @@
         args(wasm, POD_ID);
         wasm.pw_follow(t);
       }
-      if (tile.id === HOME) {
-        const scene = t < awakeUntil ? RELAX : -1;
+      {
+        const scene = (tile.id === HOME ? t < awakeUntil : tile.resting) ? RELAX : -1;
         if (scene !== tile.playing) {
           tile.playing = scene;
           wasm.pw_play(scene, t);
@@ -679,6 +721,7 @@
       session: (id) => latest.sessions.find((s) => s.id === id && s.status !== 'ended') || null,
       decide: (id, decision) => link.decide(id, decision),
       setOpen,
+      feed,
       talk,
       level,
     };
