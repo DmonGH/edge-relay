@@ -90,6 +90,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          # The build folder comes from a cache and can hold installers of earlier versions.
+          rm -rf target/release/bundle/nsis
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "Signing key found: building the installer with its update signature."
             npx --yes @tauri-apps/cli@2 build --config src-tauri/tauri.release.conf.json
