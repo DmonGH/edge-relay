@@ -39,6 +39,12 @@ jobs:
 
   build:
     runs-on: windows-latest
+    env:
+      # The speech library is C++ built through CMake. With Visual Studio, the Rust helper that drives
+      # CMake replaces CMake's release flags with a set that has no optimisation in it, which made
+      # speech thirty times slower. Naming the flags here keeps CMake's own.
+      CMAKE_C_FLAGS_RELEASE: /MD /O2 /Ob2 /DNDEBUG
+      CMAKE_CXX_FLAGS_RELEASE: /MD /O2 /Ob2 /DNDEBUG
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -70,15 +76,10 @@ jobs:
         if: always()
         shell: bash
         run: |
-          for d in app/target/release/build/whisper-rs-sys-*/out/build; do
-            [ -f "$d/CMakeCache.txt" ] || continue
-            echo "== $d"
-            grep -E "^(CMAKE_BUILD_TYPE|CMAKE_C_FLAGS|CMAKE_CXX_FLAGS|CMAKE_GENERATOR|CMAKE_C_COMPILER|GGML_[A-Z0-9_]+|WHISPER_[A-Z0-9_]+)[:=]" "$d/CMakeCache.txt" | grep -v ADVANCED | sort
-            v=$(find "$d" -name "ggml-cpu.vcxproj" | head -1)
-            [ -n "$v" ] && grep -E "<(Optimization|InlineFunctionExpansion|EnableEnhancedInstructionSet|AdditionalOptions|PreprocessorDefinitions|RuntimeLibrary|BasicRuntimeChecks|WholeProgramOptimization)>" "$v" | sed 's/^ *//' | sort | uniq -c
-            find "$d" -name "*.lib" | head -20
+          find app/target -name CMakeCache.txt -path "*whisper*" | while read -r f; do
+            echo "== $f"
+            grep -E "^(CMAKE_BUILD_TYPE|CMAKE_C_FLAGS|CMAKE_C_FLAGS_RELEASE|CMAKE_CXX_FLAGS_RELEASE|CMAKE_GENERATOR|GGML_NATIVE|GGML_AVX2)[:=]" "$f" || true
           done
-          env | grep -E "^(CMAKE_|GGML_|WHISPER_|CFLAGS|CXXFLAGS|CL=|_CL_)" || echo "no build variables in the environment"
       - name: Build the installer
         working-directory: app
         run: npx --yes @tauri-apps/cli@2 build
