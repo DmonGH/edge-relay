@@ -602,7 +602,6 @@
     const tile = tiles.get(id || HOME);
     if (!tile || !tile.wasm) return;
     tile.talking = mode === 1;
-    if (tile.id === HOME) wake();
     if (tile.id === HOME && mode) track.scrollLeft = 0;
     if (mode) {
       args(tile.wasm, POD_ID);
@@ -611,15 +610,8 @@
     tile.wasm.pw_talk(mode, now());
   }
 
-  // Home is awake for a while after anything happens on the screen, juggling as it does on the device
-  // when a job is done. Left alone it falls asleep again.
-  const AWAKE_MS = 150000;
-  const RELAX = 3; // pod_scene_t
-  let awakeUntil = now() + AWAKE_MS;
-  function wake() {
-    awakeUntil = now() + AWAKE_MS;
-  }
-  window.addEventListener('pointerdown', wake, { passive: true, capture: true });
+  const REST = 0; // pod_scene_t: the character standing at ease, gently bobbing
+  const RELAX = 3; // juggling
 
   /** How loud the voice is, 0 to 1: the listening character answers it. */
   function level(v) {
@@ -657,7 +649,8 @@
         wasm.pw_follow(t);
       }
       {
-        const scene = (tile.id === HOME ? t < awakeUntil : tile.resting) ? RELAX : -1;
+        // Home keeps one idle, whatever happens: steady is calmer on a screen that is always on.
+        const scene = tile.id === HOME ? REST : tile.resting ? RELAX : -1;
         if (scene !== tile.playing) {
           tile.playing = scene;
           wasm.pw_play(scene, t);
