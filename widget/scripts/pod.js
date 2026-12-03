@@ -667,14 +667,24 @@
           wasm.pw_play(scene, t);
         }
       }
-      // Home asleep: its own drawing, on every frame, until someone talks to it.
+      // Home asleep: its own drawing, on every frame. Talking to it wakes it: it springs up, and only then
+      // does the engine's listening scene take over. Left alone again, it settles back to sleep.
       if (tile.sleeper) {
-        const asleep = !/^home:(?!note)/.test(root.dataset.voice || '') && !tile.talking;
-        if (asleep !== tile.asleep) {
-          tile.asleep = asleep;
-          tile.el.classList.toggle('is-asleep', asleep);
+        const S = window.RelaySleep;
+        const resting = !/^home:(?!note)/.test(root.dataset.voice || '') && !tile.talking;
+        if (resting !== tile.dozing) {
+          if (tile.dozing === undefined) tile.dozedAt = -S.DOZE_MS;
+          else if (resting) tile.dozedAt = t;
+          else tile.wokeAt = t;
+          tile.dozing = resting;
         }
-        if (asleep) tile.sleeper.draw(tile.sleepCtx, t);
+        const awake = resting ? S.dozing(t - tile.dozedAt) : S.waking(t - tile.wokeAt);
+        const shown = resting || t - tile.wokeAt < S.WAKE_MS - 150; // the last of the spring fades into listening
+        if (shown !== tile.asleep) {
+          tile.asleep = shown;
+          tile.el.classList.toggle('is-asleep', shown);
+        }
+        if (resting || t - tile.wokeAt < S.WAKE_MS + 200) tile.sleeper.draw(tile.sleepCtx, t, awake);
       }
       // A send scene on a session's face ends by itself.
       if (tile.sendUntil && t >= tile.sendUntil) {

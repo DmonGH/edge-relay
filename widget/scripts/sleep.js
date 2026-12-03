@@ -120,6 +120,7 @@
       }
     }
     const image = new ImageData(data, SIZE, SIZE);
+    const awakeData = data.slice(); // before the eyes are shut: the body it wakes up with
     for (const e of eyes) {
       const skin = at(e.x0 - 9, (e.y0 + e.y1) >> 1);
       const inkAt = at(e.x0 + 2, (e.y0 + e.y1) >> 1);
@@ -140,6 +141,13 @@
     }
     // The art's edges were softened against the room's colour. Turn that into real see-through edges, so
     // the character sits cleanly on its shadow and on itself where the parts overlap.
+    soften(awakeData);
+    wg.putImageData(new ImageData(awakeData, SIZE, SIZE), 0, 0);
+    const bodyAwake = cut(whole, bx0, y0, bx1 - bx0 + 1, by1 - y0 + 1);
+    soften(data);
+    wg.clearRect(0, 0, SIZE, SIZE);
+    wg.putImageData(image, 0, 0);
+    function soften(data) {
     const flat = data.slice();
     const clear = (x, y) => x < 0 || y < 0 || x >= SIZE || y >= SIZE || flat[at(x, y) + 3] === 0;
     for (let y = y0 - 1; y <= y1 + 1; y++) {
@@ -165,7 +173,7 @@
         data[i + 3] = a < 0.08 ? 0 : Math.round(a * 255);
       }
     }
-    wg.putImageData(image, 0, 0);
+    }
 
     const parts = {
       body: cut(whole, bx0, y0, bx1 - bx0 + 1, by1 - y0 + 1),
@@ -182,28 +190,36 @@
       g.drawImage(p.image, x, y, p.w * sx, p.h * sy);
     }
 
-    /** Draw the sleeper at time `t` (ms) into a context scaled to the face's 720 grid. */
-    function draw(g, t) {
+    /**
+     * Draw it at time `t` (ms) into a context scaled to the face's 720 grid. `awake` is how far out of sleep
+     * it is: 0 asleep, 1 standing with its eyes open. It may dip below 0 (gathering itself before it gets up)
+     * and pass 1 (the stretch at the top of the spring).
+     */
+    function draw(g, t, awake) {
+      const a = awake || 0;
+      const up = Math.max(0, Math.min(1, a));
       if (still) t = BREATH_MS * 0.4;
       g.clearRect(0, 0, SIZE, SIZE);
       g.imageSmoothingEnabled = true;
       g.imageSmoothingQuality = 'high';
       const phase = (t % BREATH_MS) / BREATH_MS;
-      const b = breath(phase);
+      const b = breath(phase) * (1 - up);
+      const over = Math.max(0, a - 1); // stretched past standing
+      const dip = Math.max(0, -a); // crouched below sleeping
 
       // Asleep it sits low on its legs; a breath lifts it a little and fills it out.
-      const sink = legH * 0.42;
+      const sink = legH * (0.42 * (1 - up) + 0.3 * dip - 0.5 * over);
       const lift = 7 * b;
       const bodyBottom = foot - legH + sink - lift;
-      const sx = 1 + 0.022 * b;
-      const sy = 1 + 0.034 * b;
+      const sx = 1 + 0.022 * b + 0.1 * dip - 0.12 * over;
+      const sy = 1 + 0.034 * b - 0.1 * dip + 0.16 * over;
       const bw = parts.body.w * sx;
       const bh = parts.body.h * sy;
       const left = cx - bw / 2;
       const top = bodyBottom - bh;
 
       // The floor's shadow gathers under it as it settles.
-      const shade = 300 + 16 * (1 - b);
+      const shade = 300 + 16 * (1 - b) * (1 - up) - 30 * over;
       g.fillStyle = 'rgba(10, 8, 7, .5)';
       g.beginPath();
       g.roundRect(cx - shade / 2, foot - 12, shade, 22, 11);
@@ -211,10 +227,11 @@
 
       part(g, parts.legs, bx0, bodyBottom - 1, 1, (foot - bodyBottom + 1) / legH);
       // The arms hang a little lower in sleep, and ride on the body: one motion, not two.
-      const armDrop = parts.body.h * 0.14;
+      const armDrop = parts.body.h * (0.14 * (1 - up) + 0.05 * dip - 0.2 * over);
       part(g, parts.armL, left - parts.armL.w + 1, top + armDrop * sy, 1, sy);
       part(g, parts.armR, left + bw - 1, top + armDrop * sy, 1, sy);
-      part(g, parts.body, left, top, sx, sy);
+      part(g, a > 0.3 ? bodyAwake : parts.body, left, top, sx, sy);
+      if (up >= 1) return;
 
       // A Z for each breath out, and the two before it still on their way up.
       const headX = left + bw * 0.86;
@@ -226,10 +243,10 @@
         if (age < 0 || age > Z_LIFE_MS) continue;
         const u = age / Z_LIFE_MS;
         const rise = 1 - Math.pow(1 - u, 1.25); // quick away from the head, then slowing
-        const x = headX + (124 - 24 * k) * rise + 10 * Math.sin(u * 5.2 + k * 2.1); // the first goes furthest, so they never bunch
-        const y = headY - (136 - 26 * k) * rise;
+        const x = headX + (124 - 24 * k) * rise + 60 * up + 10 * Math.sin(u * 5.2 + k * 2.1); // the first goes furthest, so they never bunch
+        const y = headY - (136 - 26 * k) * rise - 90 * up; // waking blows them away
         const cell = (2.4 + 3.6 * rise) * (0.8 + 0.2 * k);
-        const alpha = Math.min(1, u / 0.12) * (1 - ease((u - 0.5) / 0.5)) * 0.78;
+        const alpha = Math.min(1, u / 0.12) * (1 - ease((u - 0.5) / 0.5)) * 0.78 * (1 - up);
         g.save();
         g.translate(x, y);
         g.rotate((-10 + 9 * Math.sin(u * 4.4 + k)) * (Math.PI / 180));
@@ -243,5 +260,20 @@
     return { draw };
   }
 
-  window.RelaySleep = { make, breath };
+  const WAKE_MS = 620;
+  const DOZE_MS = 1100;
+  /** How awake it is `ms` after being woken: a short crouch, then a spring up that overshoots and settles. */
+  function waking(ms) {
+    const u = ms / WAKE_MS;
+    if (u >= 1) return 1;
+    if (u < 0.16) return -0.5 * Math.sin((Math.PI * u) / 0.16);
+    const v = (u - 0.16) / 0.84;
+    return 1 - Math.exp(-4 * v) * Math.cos(11 * v) * (1 - v);
+  }
+  /** And `ms` after it is left alone again: it stands a moment, then sinks back and its eyes close. */
+  function dozing(ms) {
+    return 1 - ease((ms - 250) / (DOZE_MS - 250));
+  }
+
+  window.RelaySleep = { make, breath, waking, dozing, WAKE_MS, DOZE_MS };
 })();
