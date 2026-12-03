@@ -1,6 +1,6 @@
 [package]
 name = "edge-relay-core"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 description = "The part of Edge Relay that listens for Claude Code hooks and manages its settings."
@@ -9,3 +9,9 @@ description = "The part of Edge Relay that listens for Claude Code hooks and man
 getrandom = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }
 tiny_http = "0.12"
+whisper-rs = { version = "0.16", optional = true }
+
+[features]
+default = ["whisper"]
+# The speech model. Off only for quick type-checks on machines that cannot build its C++ part.
+whisper = ["dep:whisper-rs"]

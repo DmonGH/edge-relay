@@ -428,7 +428,7 @@
       track.classList.remove('is-dragging');
     };
     c.addEventListener('pointerdown', (e) => {
-      if (e.button || tile.pointer || e.target.closest('.ask, .reader')) return;
+      if (e.button || tile.pointer || e.target.closest('.ask, .reader, .home-ui')) return;
       tile.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: 'tap', scroll: track.scrollLeft, mouse: e.pointerType === 'mouse' };
       if (tile.pointer.mouse) {
         try {

@@ -23,6 +23,16 @@ jobs:
           node-version: 22
       - name: Bridge tests
         run: npm test
+      - name: Fetch the speech model and a test recording
+        shell: bash
+        run: |
+          curl -fL --retry 4 -o app/src-tauri/models/ggml-base.en-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin
+          curl -fL --retry 4 -o jfk.wav https://raw.githubusercontent.com/ggerganov/whisper.cpp/master/samples/jfk.wav
+          size=$(wc -c < app/src-tauri/models/ggml-base.en-q5_1.bin)
+          echo "model is $size bytes"
+          test "$size" -gt 40000000
+          echo "EDGE_RELAY_TEST_MODEL=$PWD/app/src-tauri/models/ggml-base.en-q5_1.bin" >> "$GITHUB_ENV"
+          echo "EDGE_RELAY_TEST_WAV=$PWD/jfk.wav" >> "$GITHUB_ENV"
       - name: Core tests
         working-directory: app
         run: cargo test -p edge-relay-core
@@ -42,6 +52,20 @@ jobs:
             app/target
           key: windows-app-${{ hashFiles('app/Cargo.lock') }}
           restore-keys: windows-app-
+      - name: Fetch the speech model and a test recording
+        shell: bash
+        run: |
+          curl -fL --retry 4 -o app/src-tauri/models/ggml-base.en-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin
+          curl -fL --retry 4 -o jfk.wav https://raw.githubusercontent.com/ggerganov/whisper.cpp/master/samples/jfk.wav
+          size=$(wc -c < app/src-tauri/models/ggml-base.en-q5_1.bin)
+          echo "model is $size bytes"
+          test "$size" -gt 40000000
+          echo "EDGE_RELAY_TEST_MODEL=$PWD/app/src-tauri/models/ggml-base.en-q5_1.bin" >> "$GITHUB_ENV"
+          echo "EDGE_RELAY_TEST_WAV=$PWD/jfk.wav" >> "$GITHUB_ENV"
+      # The speech model has to read a real recording on Windows itself, with the installer's own build settings.
+      - name: Core tests on Windows, with the real speech model
+        working-directory: app
+        run: cargo test --release -p edge-relay-core -- --nocapture voice
       - name: Build the installer
         working-directory: app
         run: npx --yes @tauri-apps/cli@2 build

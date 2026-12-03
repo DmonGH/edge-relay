@@ -1,0 +1,5 @@
+# The speech model's maths library is built for any PC from the last ten years, not for whatever
+# machine happens to build the installer. Without this, a build machine with AVX-512 produces an
+# app that crashes on computers without it.
+[env]
+GGML_NATIVE = "OFF"

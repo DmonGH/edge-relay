@@ -366,16 +366,72 @@
   }
 
   // -------------------------------------------------------------- actions
+  const V = () => window.RelayVoice;
+
+  /** The microphone button in a conversation: what is said lands in the text box. */
   function listen() {
-    $('chatText').focus();
-    call('dictate').catch(() => {});
+    if (V().active()) return V().stop();
+    const box = $('chatText');
+    const original = box.value;
+    const before = original ? original.replace(/\s*$/, ' ') : '';
+    const put = (text) => {
+      box.value = text ? before + text : original;
+      grow();
+    };
+    box.placeholder = 'Listening. Tap the microphone when you are done.';
+    const rest = () => (box.placeholder = 'Type, or tap the microphone and talk');
+    V().start({
+      mode: 'chat',
+      onPartial: put,
+      onText: (text) => {
+        rest();
+        put(text);
+        box.focus();
+      },
+      onFail: (detail) => {
+        rest();
+        put('');
+        box.focus();
+        if (detail) $('chatState').textContent = detail;
+      },
+    });
+    // "I did not catch that" and Cancel end the session without a callback.
+    const watch = setInterval(() => {
+      if (V().active()) return;
+      clearInterval(watch);
+      rest();
+    }, 300);
   }
 
-  /** Home: open a new conversation with the microphone on. */
+  /** Home: a tap on the character. Listens, then sends what was said as a new conversation. */
   function talk() {
+    if (V().active()) return V().stop();
+    if (!project) {
+      show({ kind: 'new' });
+      return chooseFolder(false);
+    }
+    V().start({
+      mode: 'home',
+      onText: (text) => {
+        show({ kind: 'new' });
+        $('chatText').value = text;
+        submit();
+      },
+      // No voice (no microphone, say): open the conversation to type instead, and say why.
+      onFail: (detail) => {
+        show({ kind: 'new' });
+        $('chatText').focus();
+        if (detail) $('chatState').textContent = detail;
+      },
+    });
+  }
+
+  /** Home: the keyboard way in. */
+  function type() {
+    if (V().active()) V().cancel();
     show({ kind: 'new' });
-    if (!project) return chooseFolder(true);
-    listen();
+    if (!project) return chooseFolder(false);
+    $('chatText').focus();
   }
 
   /** A tap on a session: its conversation if the app runs it, else what is known about it. */
@@ -481,15 +537,19 @@
   }
 
   // ----------------------------------------------------------------- home
-  /** Called by the screen for the home face: adds "Tap to talk" and the project folder to it. */
+  /** Called by the screen for the home face: adds the project folder, a hint and the keyboard way in. */
   function decorateHome(face) {
     const ui = document.createElement('div');
     ui.className = 'home-ui';
-    const go = document.createElement('button');
-    go.type = 'button';
-    go.className = 'home-talk';
-    go.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg><span>Tap to talk to Claude</span>';
-    go.addEventListener('click', talk);
+    const hint = document.createElement('p');
+    hint.className = 'home-hint';
+    hint.textContent = 'Tap me to talk';
+    const keys = document.createElement('button');
+    keys.type = 'button';
+    keys.className = 'home-type';
+    keys.setAttribute('aria-label', 'Type instead');
+    keys.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5" /><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9" /></svg><span>Type</span>';
+    keys.addEventListener('click', type);
     homeChip = document.createElement('button');
     homeChip.type = 'button';
     homeChip.className = 'home-project';
@@ -498,13 +558,20 @@
       show({ kind: 'new' });
       folderMenu();
     });
-    ui.append(go, homeChip);
+    const row = document.createElement('div');
+    row.className = 'home-row';
+    row.append(homeChip, keys);
+    ui.append(hint, row);
+    const mask = document.createElement('div');
+    mask.className = 'home-mask';
+    face.append(mask);
     face.append(ui);
   }
 
   function attach() {
     const st = (window.RelayApp && window.RelayApp.status) || {};
     setProject(st.project || '', st.projects || []);
+    V().attach();
     $('chatClose').addEventListener('click', close);
     $('chatTitle').addEventListener('click', () => view && view.kind === 'new' && folderMenu());
     $('chatMic').addEventListener('click', listen);

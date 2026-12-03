@@ -6,6 +6,7 @@ pub mod bridge;
 pub mod config;
 pub mod hooks;
 pub mod insight;
+pub mod voice;
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -9,8 +9,12 @@ use edge_relay_core::{
     agent::{self, Agents},
     bridge::{self, Bridge},
     config::{self, Config},
-    hooks, insight, lan_address, machine_name, Sink,
+    hooks, insight, lan_address, machine_name,
+    voice::{self, Voice},
+    Sink,
 };
+
+mod mic;
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -28,6 +32,7 @@ struct Shared {
     bridge_error: Option<String>,
     machine: String,
     notice: Mutex<Option<String>>,
+    voice: Arc<Voice>,
 }
 
 impl Shared {
@@ -109,6 +114,7 @@ fn status(app: AppHandle, shared: State<Shared>) -> Value {
         "address": lan_address(),
         "code": cfg.pretty_token(),
         "claudeFound": shared.agents.has_launcher(),
+        "voiceReady": shared.voice.ready(),
         "project": cfg.text("project"),
         "projects": cfg.list("projects"),
     })
@@ -220,29 +226,26 @@ async fn project_scan(folder: String) -> Result<Value, String> {
     insight::scan(&PathBuf::from(folder))
 }
 
-/// Open Windows voice typing (the Win+H shortcut) for the text box that has the cursor.
+/// Start listening on the microphone. What is heard comes back as `voice` messages to the window.
 #[tauri::command]
-fn dictate() -> bool {
-    #[cfg(windows)]
-    {
-        #[link(name = "user32")]
-        extern "system" {
-            fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
-        }
-        const WIN: u8 = 0x5B;
-        const H: u8 = 0x48;
-        const UP: u32 = 2;
-        // SAFETY: keybd_event takes plain values and has no memory-safety requirements.
-        unsafe {
-            keybd_event(WIN, 0, 0, 0);
-            keybd_event(H, 0, 0, 0);
-            keybd_event(H, 0, UP, 0);
-            keybd_event(WIN, 0, UP, 0);
-        }
-        true
+fn voice_start(shared: State<Shared>) -> Result<(), String> {
+    let audio = shared.voice.begin()?;
+    if let Err(detail) = mic::open(audio) {
+        shared.voice.fail(&detail);
     }
-    #[cfg(not(windows))]
-    false
+    Ok(())
+}
+
+/// Stop listening and read what was said so far.
+#[tauri::command]
+fn voice_stop(shared: State<Shared>) {
+    shared.voice.finish();
+}
+
+/// Stop listening and throw the recording away.
+#[tauri::command]
+fn voice_cancel(shared: State<Shared>) {
+    shared.voice.cancel();
 }
 
 #[tauri::command]
@@ -305,11 +308,20 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             bridge.mark_own(session);
         }
     });
+    // Voice runs on this computer, from a speech model installed with the app.
+    let speech = Arc::new(Voice::new(sink.clone()));
+    let mut model_folders = Vec::new();
+    if let Ok(dir) = app.path().resource_dir() {
+        model_folders.push(dir.join("models"));
+    }
+    model_folders.push(edge_relay_core::home_dir().join(".edge-relay").join("models"));
+    speech.set_model(voice::find_model(cfg.text("voiceModel").as_deref().unwrap_or(""), &model_folders));
+
     let agents = Arc::new(Agents::new(sink, on_session, agent::find_claude(cfg.text("claudePath").as_deref())));
     agents.set_extra(cfg.list("claudeArgs"));
 
     let wanted = cfg.text("monitor");
-    app.manage(Shared { config: Mutex::new(cfg), bridge, agents, bridge_error, machine, notice: Mutex::new(notice) });
+    app.manage(Shared { config: Mutex::new(cfg), bridge, agents, bridge_error, machine, notice: Mutex::new(notice), voice: speech });
 
     let window = app.get_webview_window("main").ok_or("the main window is missing")?;
     place(&window, wanted);
@@ -329,7 +341,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             ready, decide, status, set_hooks, set_autostart, set_lan, next_screen, quit, agent_start, agent_send, agent_interrupt, agent_stop,
-            pick_folder, set_project, dictate, project_scan
+            pick_folder, set_project, voice_start, voice_stop, voice_cancel, project_scan
         ])
         .setup(setup)
         .build(tauri::generate_context!())
