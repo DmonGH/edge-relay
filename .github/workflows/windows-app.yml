@@ -51,8 +51,10 @@ jobs:
       # The speech library is C++ built through CMake. With Visual Studio, the Rust helper that drives
       # CMake replaces CMake's release flags with a set that has no optimisation in it, which made
       # speech thirty times slower. Naming the flags here keeps CMake's own.
-      CMAKE_C_FLAGS_RELEASE: /MD /O2 /Ob2 /DNDEBUG
-      CMAKE_CXX_FLAGS_RELEASE: /MD /O2 /Ob2 /DNDEBUG
+      # Written with dashes, which the compiler takes as well: a bash step on Windows rewrites
+      # anything that starts with a slash into a path under the Git folder.
+      CMAKE_C_FLAGS_RELEASE: -MD -O2 -Ob2 -DNDEBUG
+      CMAKE_CXX_FLAGS_RELEASE: -MD -O2 -Ob2 -DNDEBUG
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
