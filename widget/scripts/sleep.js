@@ -182,8 +182,8 @@
         if (age < 0 || age > Z_LIFE_MS) continue;
         const u = age / Z_LIFE_MS;
         const rise = 1 - Math.pow(1 - u, 1.25); // quick away from the head, then slowing
-        const x = headX + (92 + 22 * k) * rise + 12 * Math.sin(u * 5.2 + k * 2.1); // each a little further than the last
-        const y = headY - (104 + 20 * k) * rise;
+        const x = headX + (124 - 24 * k) * rise + 10 * Math.sin(u * 5.2 + k * 2.1); // the first goes furthest, so they never bunch
+        const y = headY - (136 - 26 * k) * rise;
         const cell = (2.4 + 3.6 * rise) * (0.8 + 0.2 * k);
         const alpha = Math.min(1, u / 0.12) * (1 - ease((u - 0.5) / 0.5)) * 0.78;
         g.save();
