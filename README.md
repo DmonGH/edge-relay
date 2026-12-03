@@ -76,6 +76,34 @@ Run these in PowerShell from the folder you cloned this repository into.
 Add `?demo` to the address, or turn on Demo mode in the widget settings, to see scripted
 sessions without Claude Code running.
 
+## Sessions on your other machines
+
+Hooks fire on whichever machine Claude Code runs on, so a Mac, a Linux box, or a server
+you SSH into can each report to the bridge on the PC with the Edge.
+
+1. On the PC, start the bridge with network access. The choice is remembered, and the
+   bridge prints the exact command for step 2.
+
+   ```powershell
+   node bridge/cli.js start --lan
+   ```
+
+   Windows may ask whether to allow Node.js through the firewall. Allow it for private
+   networks.
+
+2. On each other machine, clone this repository (Node 18 or newer is enough) and run:
+
+   ```bash
+   node bridge/cli.js install-hooks --host=<the PC's address> --code=<the pairing code>
+   ```
+
+Each session shows the name of the machine it runs on. Between networks, use a private
+network such as Tailscale and give the PC's Tailscale address as the host.
+
+With network access on, anything on your network that has the pairing code can report
+sessions and answer permission requests, and the code travels unencrypted. Use it on
+networks you trust. `node bridge/cli.js start --no-lan` turns it off again.
+
 **If you run Claude Code inside WSL:** run the bridge and `hooks:install` inside WSL too,
 so the hooks and the bridge share one `localhost`. Windows reaches a WSL service on
 `localhost` by default, so the screen still connects.

@@ -162,3 +162,54 @@ test('the Windows autostart launcher quotes paths with spaces', () => {
   const out = script('C:\\Program Files\\nodejs\\node.exe', 'C:\\Users\\me\\edge relay\\bridge\\cli.js');
   assert.equal(out.trim(), 'CreateObject("WScript.Shell").Run """C:\\Program Files\\nodejs\\node.exe"" ""C:\\Users\\me\\edge relay\\bridge\\cli.js"" start", 0, False');
 });
+
+// fetch cannot set the Host header, so these go through http.request.
+function raw(base, path, { method = 'GET', headers = {}, body } = {}) {
+  const http = require('node:http');
+  const u = new URL(base + path);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: u.port, path: u.pathname + u.search, method, headers, setHost: false }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    if (body) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+test('with network access on, another machine gets in only with the pairing code', async () => {
+  const { bridge, base } = await start({ lan: true });
+  try {
+    const far = { Host: 'edge-pc.local:4517' };
+    assert.equal(await raw(base, '/api/state', { headers: far }), 401);
+    // A page served to another machine is not trusted by origin alone.
+    assert.equal(await raw(base, '/api/state', { headers: { ...far, Origin: 'http://edge-pc.local:4517' } }), 401);
+    const status = await raw(base, '/hooks', {
+      method: 'POST',
+      headers: { ...far, 'Content-Type': 'application/json', 'X-Edge-Relay-Token': TOKEN, 'X-Edge-Relay-Machine': 'mac-mini' },
+      body: { hook_event_name: 'UserPromptSubmit', session_id: 'm1', cwd: '/Users/me/app', prompt: 'hi' },
+    });
+    assert.equal(status, 200);
+    assert.equal(bridge.state.snapshot().sessions[0].machine, 'mac-mini');
+  } finally {
+    await bridge.close();
+  }
+});
+
+test('without network access, a request under another host name is refused', async () => {
+  const { bridge, base } = await start();
+  try {
+    assert.equal(await raw(base, '/health', { headers: { Host: 'edge-pc.local:4517' } }), 403);
+    assert.equal(await raw(base, '/health', { headers: { Host: 'localhost:4517' } }), 200);
+  } finally {
+    await bridge.close();
+  }
+});
+
+test('hooks can point at a bridge on another computer', () => {
+  const settings = hooks.merge({}, { port: 4517, token: TOKEN, holdSeconds: 90, host: '192.168.1.20', machine: 'mac-mini' });
+  const h = settings.hooks.Stop[0].hooks[0];
+  assert.equal(h.url, 'http://192.168.1.20:4517/hooks?source=edge-relay');
+  assert.equal(h.headers['X-Edge-Relay-Machine'], 'mac-mini');
+});

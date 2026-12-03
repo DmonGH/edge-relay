@@ -36,6 +36,23 @@ function pretty(code) {
   return `${code.slice(0, 4)}-${code.slice(4)}`;
 }
 
+function has(name) {
+  return process.argv.includes(`--${name}`);
+}
+
+function saveConfig(cfg) {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
+}
+
+function addresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+  }
+  return out;
+}
+
 function flag(name, fallback) {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
   return hit ? hit.split('=')[1] : fallback;
@@ -48,7 +65,16 @@ async function main() {
   const holdSeconds = Number(flag('hold', process.env.EDGE_RELAY_HOLD || cfg.holdSeconds || 90));
 
   if (cmd === 'install-hooks') {
-    const file = hooks.install({ port, token: cfg.token, holdSeconds });
+    // On another computer: --host=<the PC running the bridge> --code=<its pairing code>
+    const host = flag('host', 'localhost');
+    const token = String(flag('code', cfg.token)).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (host !== 'localhost' && !flag('code', '')) {
+      console.error('Add --code=<pairing code> from the computer that runs the bridge.');
+      process.exitCode = 1;
+      return;
+    }
+    const file = hooks.install({ port, token, holdSeconds, host });
+    if (host !== 'localhost') console.log(`Hooks will report to the bridge at ${host}:${port}`);
     console.log(`Added Edge Relay hooks to ${file}`);
     console.log(`A copy of the previous file is at ${file}.edge-relay.bak`);
     console.log('Start a new Claude Code session for them to take effect.');
@@ -74,12 +100,18 @@ async function main() {
     return;
   }
   if (cmd !== 'start') {
-    console.log('Usage: edge-relay [start|install-hooks|uninstall-hooks|autostart|no-autostart|code] [--port=4517] [--hold=90]');
+    console.log('Usage: edge-relay [start|install-hooks|uninstall-hooks|autostart|no-autostart|code] [--port=4517] [--hold=90] [--lan|--no-lan] [--host=<pc> --code=<code>]');
     process.exitCode = 1;
     return;
   }
 
-  const bridge = createBridge({ port, token: cfg.token, holdSeconds, log: (m) => console.log(m) });
+  // --lan / --no-lan are remembered, so the sign-in autostart keeps the choice.
+  if (has('lan') || has('no-lan')) {
+    cfg.lan = has('lan');
+    saveConfig(cfg);
+  }
+  const lan = !!cfg.lan;
+  const bridge = createBridge({ port, token: cfg.token, holdSeconds, lan, log: (m) => console.log(m) });
   try {
     await bridge.listen();
   } catch (e) {
@@ -92,6 +124,13 @@ async function main() {
   console.log(`  Screen        http://localhost:${port}/`);
   console.log(`  Pairing code  ${pretty(cfg.token)}   (enter it in the widget settings in iCUE)`);
   console.log(`  Approvals     held on the screen for up to ${holdSeconds}s, then handed to the terminal`);
+  if (lan) {
+    const ips = addresses();
+    console.log(`  Network       other machines can report here: ${ips.length ? ips.join(', ') : 'no network address found'}`);
+    console.log(`                on each one: node bridge/cli.js install-hooks --host=${ips[0] || '<this PC>'} --code=${pretty(cfg.token)}`);
+  } else {
+    console.log('  Network       this computer only (start with --lan to let your other machines report here)');
+  }
   console.log('');
   const stop = () => bridge.close().then(() => process.exit(0));
   process.on('SIGINT', stop);

@@ -73,12 +73,12 @@
     const linked = linkState === 'live' || linkState === 'demo';
     wasm.pw_link(linked ? 1 : 0);
 
-    const key = list.map((s) => s.id + '\u0001' + (s.title || s.project)).join('\u0002');
+    const key = list.map((s) => s.id + '\u0001' + (s.title || s.project) + '\u0001' + (s.machine || '')).join('\u0002');
     if (key !== rosterKey) {
       rosterKey = key;
       wasm.pw_roster_begin();
       for (const s of list) {
-        args(podId(s.id), s.title || s.project, s.model || 'Claude Code', 'Claude Code');
+        args(podId(s.id), s.title || s.project, s.machine || 'This computer', 'Claude Code');
         wasm.pw_roster_row();
       }
       args('', '', '', 'Claude Code');

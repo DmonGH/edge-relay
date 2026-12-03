@@ -91,6 +91,7 @@ class RelayState {
         title: '',
         project: baseName(evt.cwd) || 'Session',
         cwd: evt.cwd || '',
+        machine: '',
         model: '',
         status: 'idle',
         statusSince: t,
@@ -110,6 +111,7 @@ class RelayState {
       s.cwd = evt.cwd;
       s.project = baseName(evt.cwd) || s.project;
     }
+    if (evt.machine_name) s.machine = String(evt.machine_name);
     s.updatedAt = this.now();
     return s;
   }

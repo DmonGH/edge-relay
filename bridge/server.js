@@ -30,7 +30,7 @@ function normalizeCode(code) {
   return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-function createBridge({ port = 4517, token, holdSeconds = 90, state = new RelayState(), log = () => {} } = {}) {
+function createBridge({ port = 4517, token, holdSeconds = 90, lan = false, state = new RelayState(), log = () => {} } = {}) {
   if (!token) throw new Error('A pairing token is required');
   const pairing = normalizeCode(token);
   const clients = new Set();
@@ -160,6 +160,8 @@ function createBridge({ port = 4517, token, holdSeconds = 90, state = new RelayS
     } catch {
       return json(res, 400, { error: 'bad json' });
     }
+    const machine = req.headers['x-edge-relay-machine'];
+    if (typeof machine === 'string' && machine) evt.machine_name = machine.slice(0, 60);
     const wantsHold = evt.hook_event_name === 'PermissionRequest' && clients.size > 0 && holdSeconds > 0;
     const pending = state.apply(evt, { hold: wantsHold });
     if (!pending) return json(res, 200, {});
@@ -198,8 +200,9 @@ function createBridge({ port = 4517, token, holdSeconds = 90, state = new RelayS
   }
 
   const server = http.createServer((req, res) => {
-    // Refuse requests that reached us under another name (DNS rebinding).
-    if (!isLocalHost(req.headers.host)) return json(res, 403, { error: 'forbidden host' });
+    // Refuse requests that reached us under another name (DNS rebinding). With network access on, other
+    // machines address us by name or IP, and everything that matters needs the pairing code instead.
+    if (!lan && !isLocalHost(req.headers.host)) return json(res, 403, { error: 'forbidden host' });
 
     const url = new URL(req.url, 'http://localhost');
     cors(req, res);
@@ -243,7 +246,7 @@ function createBridge({ port = 4517, token, holdSeconds = 90, state = new RelayS
     listen: () =>
       new Promise((resolve, reject) => {
         server.once('error', reject);
-        server.listen(port, '127.0.0.1', () => resolve(server.address().port));
+        server.listen(port, lan ? '0.0.0.0' : '127.0.0.1', () => resolve(server.address().port));
       }),
     close: () =>
       new Promise((resolve) => {

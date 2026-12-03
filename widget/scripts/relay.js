@@ -150,6 +150,7 @@
     setText(r.name, s.title || s.project);
     const bits = [];
     if (s.title && s.project) bits.push(s.project);
+    if (s.machine) bits.push(s.machine);
     if (s.model) bits.push(s.model);
     if (s.subagents > 0) bits.push(`${s.subagents} subagent${s.subagents > 1 ? 's' : ''}`);
     if (s.toolCount) bits.push(`${s.toolCount} step${s.toolCount > 1 ? 's' : ''}`);

@@ -26,13 +26,13 @@ function settingsPath() {
   return path.join(dir, 'settings.json');
 }
 
-function hookEntry(event, { port, token, holdSeconds }) {
+function hookEntry(event, { port, token, holdSeconds, host = 'localhost', machine = os.hostname() }) {
   return {
     hooks: [
       {
         type: 'http',
-        url: `http://localhost:${port}${MARK}`,
-        headers: { 'X-Edge-Relay-Token': token },
+        url: `http://${host}:${port}${MARK}`,
+        headers: { 'X-Edge-Relay-Token': token, 'X-Edge-Relay-Machine': machine },
         // The bridge answers within holdSeconds. Everything else returns at once.
         timeout: event === 'PermissionRequest' ? holdSeconds + 15 : 5,
       },
