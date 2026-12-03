@@ -17,13 +17,29 @@ fi
 up="$src/devices/harness-pro/firmware"
 mkdir -p "$work" "$out"
 
-# Work on a copy, with one change: the device redraws its moving parts on a 66 ms beat (about 15 fps) to spare
-# its small processor. A PC has no such limit, so the copy redraws on every display frame instead.
+# Work on a copy. The characters keep the device's own pace: every pose lasts at least its 66 ms beat, as drawn
+# by Autonomous. Only what is drawn in code from the clock (sound waves, bars) may move on every display frame.
 fw="$work/firmware"
 rm -rf "$fw" && mkdir -p "$fw"
 cp -r "$up/main" "$up/scripts" "$up/fonts" "$fw/"
-sed -i -E 's/^(#define POD_PH_ANIM_MS) +66\b/\1 16/; s/^(#define POD_PET_STEP_MS) +33\b/\1 16/' "$fw/main/pod/pod_pet.h"
-grep -q 'POD_PH_ANIM_MS 16' "$fw/main/pod/pod_pet.h" || { echo "upstream timing constants moved" >&2; exit 1; }
+sed -i -E 's/^(#define POD_PET_STEP_MS) +33\b/\1 16/' "$fw/main/pod/pod_pet.h"
+grep -q 'POD_PET_STEP_MS 16' "$fw/main/pod/pod_pet.h" || { echo "upstream timing constants moved" >&2; exit 1; }
+
+# The listening scene has five loudness levels, and the device always plays the top one. Here the microphone's
+# loudness picks the level, so the character answers the voice. Its place on the screen stays the top level's.
+python3 - "$fw/main/pod/pod_pet.c" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path).read()
+old = "    extent_t u = cached_extent(e, level);\n"
+new = old + "    if (scene == POD_SCENE_LISTEN && pod_listen_level < level) level = pod_listen_level;\n"
+if src.count(old) != 1:
+    sys.exit("upstream pet player moved")
+src = src.replace(old, new).replace('#include "pod_pet.h"', '#include "pod_pet.h"\nextern unsigned pod_listen_level;', 1)
+if "extern unsigned pod_listen_level;" not in src:
+    sys.exit("upstream pet player includes moved")
+open(path, "w").write(src)
+PY
 
 # The fonts are baked into C tables by upstream's generator (Liberation Sans stands in for Helvetica off macOS).
 python3 "$fw/scripts/gen_fonts.py" --font "${PRO_FONT:-$fw/fonts/LiberationSans-Regular.ttf}" --out "$work/pro_fonts.c"

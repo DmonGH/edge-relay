@@ -8,7 +8,7 @@
 
   <meta name="x-icue-property" content="pairingCode" data-label="'Pairing code'" data-type="textfield" data-default="''" />
   <meta name="x-icue-property" content="demoMode" data-label="'Demo mode'" data-type="switch" data-default="false" />
-  <meta name="x-icue-property" content="smoothMotion" data-label="'Smooth motion'" data-type="switch" data-default="true" />
+  <meta name="x-icue-property" content="smoothMotion" data-label="'Fade between poses'" data-type="switch" data-default="false" />
 
   <script type="application/json" id="x-icue-groups">
   [
@@ -67,7 +67,6 @@
     </div>
 
     <div class="voice" id="voice" hidden>
-      <canvas id="voiceFx"></canvas>
       <p class="voice-cap" id="voiceCap" aria-live="polite"></p>
       <button type="button" class="voice-cancel" id="voiceCancel">Cancel</button>
     </div>

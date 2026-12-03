@@ -214,6 +214,13 @@ fn agent_interrupt(shared: State<Shared>, id: String) -> Result<(), String> {
     shared.agents.interrupt(&id)
 }
 
+/// Things the person might say next. It asks Claude Code, which takes a few seconds, so it runs off the window's thread.
+#[tauri::command]
+async fn suggest(shared: State<'_, Shared>, prompt: String, reply: String) -> Result<Vec<String>, String> {
+    let agents = shared.agents.clone();
+    tauri::async_runtime::spawn_blocking(move || agents.suggest(&prompt, &reply)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn agent_stop(shared: State<Shared>, id: String) {
     shared.agents.stop(&id);
@@ -511,7 +518,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             ready, decide, status, set_hooks, set_autostart, set_lan, next_screen, quit, agent_start, agent_send, agent_interrupt, agent_stop,
-            pick_folder, set_project, voice_start, voice_stop, voice_cancel, project_scan, update_now, set_auto_update
+            pick_folder, set_project, voice_start, voice_stop, voice_cancel, project_scan, update_now, set_auto_update, suggest
         ])
         .setup(setup)
         .build(tauri::generate_context!())

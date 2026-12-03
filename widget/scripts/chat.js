@@ -101,6 +101,10 @@
       if (c.status === 'starting') c.status = 'working';
       return;
     }
+    if (m.type === 'system' && m.subtype === 'task_summary') {
+      c.doing = typeof m.detail === 'string' ? m.detail : '';
+      return;
+    }
     if (m.parent_tool_use_id) return; // a helper agent's own chatter; its tool row stands for it
     if (m.type === 'stream_event') {
       const e = m.event || {};
@@ -155,6 +159,9 @@
         }
       }
       c.status = 'idle';
+      c.doing = '';
+      const clean = !c.stopping && !m.is_error && (!m.subtype || m.subtype === 'success') && !/^aborted/.test(m.terminal_reason || '');
+      if (clean) suggest(c);
       if (c.stopping || m.terminal_reason === 'aborted_streaming' || m.terminal_reason === 'aborted_tools') note(c, 'Stopped.');
       else if (m.is_error || (m.subtype && m.subtype !== 'success')) {
         const why = (Array.isArray(m.errors) && m.errors.join(' ')) || (typeof m.result === 'string' && m.result) || String(m.subtype || 'error').replace(/_/g, ' ');
@@ -168,6 +175,30 @@
       }
       c.stopping = false;
     }
+  }
+
+  // What the person might say next, for the face beside the conversation. A small separate request,
+  // so it arrives a few seconds after the answer; anything that goes wrong just leaves the face plain.
+  function suggest(c) {
+    const said = [...c.items].reverse().find((i) => i.kind === 'user');
+    const answer = [...c.items].reverse().find((i) => i.kind === 'text' && i.text.trim());
+    c.next = null;
+    if (!said || !answer) return;
+    const mine = (c.next = { list: [] });
+    call('suggest', { prompt: said.text, reply: answer.text })
+      .then((list) => {
+        if (c.next !== mine || !Array.isArray(list)) return;
+        mine.list = list.filter((t) => typeof t === 'string' && t.trim()).slice(0, 3);
+        if (window.RelayPod) window.RelayPod.feed();
+      })
+      .catch(() => {});
+  }
+
+  /** For the face of one of the app's own conversations: what it should show while the conversation is open beside it. */
+  function beside(sessionId) {
+    const c = convoBySession(sessionId);
+    if (!c || !view || view.kind !== 'agent' || view.convo !== c) return null;
+    return { doing: c.doing || '', next: c.status === 'idle' && c.next ? c.next.list : [] };
   }
 
   function onAgent(m) {
@@ -444,6 +475,14 @@
     $('chatText').focus();
   }
 
+  /** Home: the far right edge, or a swipe. Opens the conversation in hand, or a new one. */
+  function openChat() {
+    if (view) return;
+    V().cancel();
+    const last = [...convos.values()].pop();
+    show(last ? { kind: 'agent', convo: last } : { kind: 'new' });
+  }
+
   /** A tap on a session: its conversation if the app runs it, else what is known about it. */
   function open(sessionId) {
     const c = convoBySession(sessionId);
@@ -504,15 +543,20 @@
     menu.hidden = false;
   }
 
-  async function submit() {
+  async function submit(given) {
     const box = $('chatText');
-    const text = box.value.trim();
+    const typed = typeof given !== 'string';
+    const text = (typed ? box.value : given).trim();
     if (!text || !view || view.kind === 'session') return;
+    if (!typed && (view.kind !== 'agent' || view.convo.status !== 'idle')) return; // a suggestion answers a finished turn only
     mapOn = false;
     if (view.kind === 'new' && !project) return void chooseFolder(false);
     let c = view.kind === 'agent' ? view.convo : null;
-    box.value = '';
-    grow();
+    if (typed) {
+      box.value = '';
+      grow();
+    }
+    if (c) c.next = null;
     try {
       if (!c) {
         c = newConvo(await call('agent_start', { folder: project }), project);
@@ -533,7 +577,7 @@
     } catch (e) {
       if (c) note(c, errorText(e), true);
       else {
-        box.value = text;
+        if (typed) box.value = text;
         $('chatState').textContent = errorText(e);
       }
       draw();
@@ -630,6 +674,14 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && view) close();
     });
+    // Home: the far right edge of the screen is the way into the conversation.
+    const edge = document.createElement('button');
+    edge.type = 'button';
+    edge.className = 'home-edge';
+    edge.setAttribute('aria-label', 'Open the conversation');
+    edge.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7" /></svg>';
+    edge.addEventListener('click', openChat);
+    $('pod').appendChild(edge);
   }
 
   window.RelayChat = {
@@ -637,10 +689,13 @@
     onAgent,
     open,
     talk,
+    openChat,
     close,
     decorateHome,
     refresh: () => view && schedule(),
     setProject,
+    beside,
+    send: (text) => submit(String(text)),
     isOwn: (sessionId) => !!convoBySession(sessionId),
     markdown,
   };

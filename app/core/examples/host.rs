@@ -52,6 +52,7 @@ fn main() {
             "send" => res(agents.send(&text("id"), &text("text")).map(|_| String::new())),
             "interrupt" => res(agents.interrupt(&text("id")).map(|_| String::new())),
             "stop" => { agents.stop(&text("id")); json!(null) }
+            "suggest" => match agents.suggest(&text("prompt"), &text("reply")) { Ok(list) => json!({ "ok": list }), Err(e) => json!({ "error": e }) },
             "scan" => edge_relay_core::insight::scan(Path::new(&text("folder"))).unwrap_or_else(|e| json!({ "error": e })),
             "voice_start" => {
                 *says.lock().unwrap() = text("says");

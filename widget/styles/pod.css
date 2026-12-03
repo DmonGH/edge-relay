@@ -155,7 +155,6 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .pod[data-voice^="home"] .tile.is-home canvas { transform: translateY(-9%) scale(calc(1.3 + var(--voice, 0) * .06)); transition: none; }
 /* While listening the sleeping bubble above the character is covered: it is awake now. */
 .home-mask { position: absolute; left: 0; right: 0; top: 0; height: 33%; background: linear-gradient(var(--bg) 92%, transparent); opacity: 0; pointer-events: none; transition: opacity .25s ease; }
-.pod[data-voice^="home"] .home-mask { opacity: 1; }
 .home-hint { position: absolute; left: 0; right: 0; bottom: 15.5%; margin: 0; text-align: center; font-size: calc(var(--u) * 3.6); font-weight: 600; color: var(--dim); pointer-events: none; animation: hint 4s ease-in-out infinite; }
 @keyframes hint { 50% { opacity: .55; } }
 .home-row { position: absolute; left: 0; right: 0; bottom: 5%; display: flex; justify-content: center; gap: calc(var(--u) * 1.6); pointer-events: none; }
@@ -169,10 +168,9 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 /* Listening: light across the whole screen, words under the character. */
 .voice { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
 .voice[hidden] { display: none; }
-.voice canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .voice-cap { position: absolute; left: 7%; right: 7%; bottom: 15%; margin: 0; text-align: center; white-space: nowrap; overflow: hidden; font-size: calc(var(--u) * 4.2); font-weight: 600; letter-spacing: -.01em; color: #f0a184; text-shadow: 0 0 calc(var(--u) * 3) #14110f, 0 0 calc(var(--u) * 1.5) #14110f; }
 .voice-cap[data-kind="words"] { color: var(--ink); font-weight: 500; }
-.voice-cap[data-kind="note"] { color: var(--ink); white-space: normal; font-size: calc(var(--u) * 3.1); font-weight: 500; }
+.voice-cap[data-kind="note"] { left: 20%; right: 20%; color: var(--ink); white-space: normal; font-size: calc(var(--u) * 3.1); font-weight: 500; }
 /* A note leaves the buttons in reach: only the hint makes room for it. */
 .pod[data-voice="home:note"] .home-ui, .pod[data-voice="home:note"] .gear { opacity: 1; pointer-events: auto; }
 .pod[data-voice="home:note"] .home-ui { pointer-events: none; }
@@ -194,7 +192,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .pod.is-open .track { overflow: hidden; }
 .pod.is-open .dots, .pod.is-open .gear, .pod.is-open .home-ui { display: none; }
 
-.chat { position: absolute; left: var(--face); right: 0; top: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; padding: calc(var(--u) * 3) calc(var(--u) * 5) calc(var(--u) * 3) calc(var(--u) * 2); animation: chat-in .5s var(--ease); }
+.chat { position: absolute; left: var(--face); right: 0; top: 0; bottom: 0; z-index: 2; background: var(--room, #201c18); display: flex; flex-direction: column; padding: calc(var(--u) * 3) calc(var(--u) * 5) calc(var(--u) * 3) calc(var(--u) * 2); animation: chat-in .5s var(--ease); }
 .chat[hidden] { display: none; }
 @keyframes chat-in { from { opacity: 0; transform: translateX(calc(var(--u) * 6)); } }
 @media (max-aspect-ratio: 2/1) {
@@ -293,3 +291,45 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .insight-pick span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .insight-pick .chat-btn { height: calc(var(--u) * 7.5); background: #d97757; color: #1b0f09; border-color: transparent; }
 @media (max-aspect-ratio: 2/1) { .insight-facts { flex-basis: 36%; } }
+
+/* One surface: with a conversation open, the whole screen takes the face's own colour. */
+.pod.is-open { background: var(--room, #201c18); }
+.pod.is-open .tile.is-open { background: var(--room, var(--bg)); }
+/* Home: the far right edge opens the conversation. */
+.home-edge { position: absolute; right: 0; top: 0; bottom: 20%; z-index: 3; width: max(7%, calc(var(--u) * 14)); display: none; align-items: center; justify-content: flex-end; padding-right: calc(var(--u) * 3); color: var(--dim); background: none; transition: color .2s; }
+.home-edge svg { width: calc(var(--u) * 5); height: calc(var(--u) * 5); opacity: .55; animation: edge 3.2s ease-in-out infinite; }
+.home-edge:active { color: var(--ink); }
+@keyframes edge { 50% { transform: translateX(calc(var(--u) * .8)); opacity: .9; } }
+.pod.is-solo:not(.is-open):not(.is-empty) .home-edge { display: flex; }
+.pod[data-voice^="home:"]:not([data-voice="home:note"]) .home-edge { display: none; }
+@media (prefers-reduced-motion: reduce) { .home-edge svg { animation: none; } }
+
+/* ---- What to say next, over the character once a turn in the open conversation is done ---- */
+.next {
+  position: absolute; left: 8%; right: 8%; top: 3.5%;
+  display: flex; flex-direction: column; align-items: stretch; gap: calc(var(--u) * 1.3);
+}
+.next[hidden] { display: none; }
+.next-head { font-size: calc(var(--u) * 2.3); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); text-align: center; animation: next-in .5s var(--ease) both; }
+.next-chip {
+  height: calc(var(--u) * 7.6); padding: 0 calc(var(--u) * 3.2); border-radius: calc(var(--u) * 3.8);
+  font-size: calc(var(--u) * 2.9); font-weight: 600; text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: rgba(244, 236, 228, .07); border: 1px solid var(--line); color: inherit;
+  animation: next-in .5s var(--ease) both;
+  transition: transform .18s var(--ease), background-color .2s, opacity .3s;
+}
+.next-chip:active { transform: scale(.97); background: rgba(244, 236, 228, .14); }
+.next-chip.is-sent { background: rgba(244, 236, 228, .18); pointer-events: none; }
+.next-chip.is-gone { opacity: 0; pointer-events: none; }
+@keyframes next-in { from { opacity: 0; transform: translateY(calc(var(--u) * 1.5)); } }
+@media (prefers-reduced-motion: reduce) { .next-head, .next-chip { animation: none; } }
+
+/* The character makes room for the suggestions above it. */
+.tile canvas { transition: transform .5s var(--ease); }
+.tile.is-resting:not(.is-home) canvas { transform: translateY(12%); }
+
+/* Talking to home with other sessions on screen: home takes the whole strip, so its words are under it and nothing else is behind them. */
+.pod[data-voice^="home"]:not(.is-open) .tile:not(.is-home) { flex-basis: 0; opacity: 0; pointer-events: none; }
+.pod[data-voice^="home"]:not(.is-open) .tile.is-home { flex-basis: 100%; }
+.pod[data-voice^="home"]:not(.is-open) .track { overflow: hidden; }

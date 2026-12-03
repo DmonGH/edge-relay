@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     ffi::OsString,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex},
@@ -79,6 +79,33 @@ pub fn find_claude(configured: Option<&str>) -> Option<Launcher> {
     None
 }
 
+// No quotation marks, percent signs or shell marks in this text: on Windows it may pass through cmd.
+const SUGGEST_PROMPT: &str = "You suggest what the user of a coding assistant might say next. You are given the last exchange. Reply with a JSON array of exactly 3 strings and nothing else. Each string is a message the user could send next, written in their voice, at most 9 words, specific to this exchange, and each different in kind, for example one to act on the answer, one to check it and one to learn more.";
+
+/// At most `max` characters of `text`: its start, or its end when `tail` is set.
+fn clip(text: &str, max: usize, tail: bool) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    if tail { text.chars().skip(count - max).collect() } else { text.chars().take(max).collect() }
+}
+
+/// The suggestions in a model's answer: the first JSON array of strings in it, tidied. Anything else gives none.
+pub fn parse_suggestions(answer: &str) -> Vec<String> {
+    let (Some(from), Some(to)) = (answer.find('['), answer.rfind(']')) else { return Vec::new() };
+    if to < from {
+        return Vec::new();
+    }
+    let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&answer[from..=to]) else { return Vec::new() };
+    list.iter()
+        .filter_map(|v| v.as_str())
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| !t.is_empty() && t.chars().count() <= 90)
+        .take(3)
+        .collect()
+}
+
 fn hide_window(command: &mut Command) {
     #[cfg(windows)]
     {
@@ -105,6 +132,50 @@ impl Agents {
 
     pub fn has_launcher(&self) -> bool {
         self.launcher.lock().unwrap().is_some()
+    }
+
+    /// Three things the person might say next, after `prompt` was answered with `reply`. A small, separate
+    /// request to Claude Code's fastest model, with no tools, no project and none of the person's hooks,
+    /// so it neither touches anything nor shows up as a session.
+    pub fn suggest(&self, prompt: &str, reply: &str) -> Result<Vec<String>, String> {
+        let launcher = self.launcher.lock().unwrap().clone().ok_or("Claude Code was not found on this computer.")?;
+        let folder = crate::home_dir().join(".edge-relay").join("suggest");
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let mut command = Command::new(&launcher.program);
+        command
+            .args(&launcher.prefix)
+            .args(["-p", "--model", "haiku", "--tools", "", "--setting-sources", "project,local", "--strict-mcp-config"])
+            .args(["--no-session-persistence", "--output-format", "json", "--system-prompt", SUGGEST_PROMPT])
+            .current_dir(&folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        hide_window(&mut command);
+        let mut child = command.spawn().map_err(|e| format!("Could not start Claude Code: {e}"))?;
+        let ask = format!("The user asked:\n{}\n\nThe assistant answered:\n{}\n", clip(prompt, 600, false), clip(reply, 1500, true));
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(ask.as_bytes());
+        }
+        let mut stdout = child.stdout.take().ok_or("no output from Claude Code")?;
+        let child = Arc::new(Mutex::new(child));
+        // A request that hangs must not leave a process behind.
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let watched = child.clone();
+        std::thread::spawn(move || {
+            if done_rx.recv_timeout(std::time::Duration::from_secs(30)).is_err() {
+                let _ = watched.lock().unwrap().kill();
+            }
+        });
+        let mut out = String::new();
+        let read = stdout.read_to_string(&mut out);
+        let _ = done_tx.send(());
+        let _ = child.lock().unwrap().wait();
+        read.map_err(|e| e.to_string())?;
+        let answer: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| "Claude Code gave no suggestions.".to_string())?;
+        if answer["is_error"].as_bool().unwrap_or(false) {
+            return Err(answer["result"].as_str().unwrap_or("Claude Code gave no suggestions.").to_string());
+        }
+        Ok(parse_suggestions(answer["result"].as_str().unwrap_or("")))
     }
 
     /// Start a session in `folder`, optionally picking up an earlier one. Returns the id the window uses for it.
@@ -239,6 +310,23 @@ impl Agents {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn suggestions_are_read_from_a_model_answer() {
+        assert_eq!(parse_suggestions(r#"["Run the tests", "Show  me\nthe diff", "Why that way?"]"#), ["Run the tests", "Show me the diff", "Why that way?"]);
+        assert_eq!(parse_suggestions("Here you go:\n```json\n[\"One\", \"Two\", \"Three\", \"Four\"]\n```"), ["One", "Two", "Three"]);
+        assert_eq!(parse_suggestions(&format!(r#"["{}", "", 3, "Short one"]"#, "x".repeat(91))), ["Short one"]);
+        assert!(parse_suggestions("I have no suggestions.").is_empty());
+        assert!(parse_suggestions("] not a list [").is_empty());
+    }
+
+    #[test]
+    fn long_text_is_clipped_at_either_end() {
+        assert_eq!(clip("héllo wörld", 5, false), "héllo");
+        assert_eq!(clip("héllo wörld", 5, true), "wörld");
+        assert_eq!(clip("short", 50, true), "short");
+    }
+
 
     /// Stands in for Claude Code: reports a session, then answers each line it is given, until its input closes.
     const FAKE: &str = r#"echo '{"type":"system","subtype":"init","session_id":"sess-1","cwd":"x"}'
