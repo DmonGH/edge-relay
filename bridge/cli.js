@@ -58,12 +58,23 @@ async function main() {
     console.log(`Removed Edge Relay hooks from ${hooks.uninstall()}`);
     return;
   }
+  if (cmd === 'autostart' || cmd === 'no-autostart') {
+    const autostart = require('./autostart');
+    try {
+      const file = cmd === 'autostart' ? autostart.enable() : autostart.disable();
+      console.log(cmd === 'autostart' ? `The bridge will start when you sign in (${file})` : `Removed ${file}`);
+    } catch (e) {
+      console.error(e.message);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (cmd === 'code') {
     console.log(pretty(cfg.token));
     return;
   }
   if (cmd !== 'start') {
-    console.log('Usage: edge-relay [start|install-hooks|uninstall-hooks|code] [--port=4517] [--hold=90]');
+    console.log('Usage: edge-relay [start|install-hooks|uninstall-hooks|autostart|no-autostart|code] [--port=4517] [--hold=90]');
     process.exitCode = 1;
     return;
   }

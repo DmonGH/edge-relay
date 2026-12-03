@@ -156,3 +156,9 @@ test('hook install is idempotent and uninstall leaves other hooks alone', () => 
   hooks.strip(settings);
   assert.deepEqual(settings, { model: 'x', hooks: { Stop: [mine] } });
 });
+
+test('the Windows autostart launcher quotes paths with spaces', () => {
+  const { script } = require('../bridge/autostart');
+  const out = script('C:\\Program Files\\nodejs\\node.exe', 'C:\\Users\\me\\edge relay\\bridge\\cli.js');
+  assert.equal(out.trim(), 'CreateObject("WScript.Shell").Run """C:\\Program Files\\nodejs\\node.exe"" ""C:\\Users\\me\\edge relay\\bridge\\cli.js"" start", 0, False');
+});

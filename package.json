@@ -1,6 +1,6 @@
 {
   "name": "edge-relay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Touch command deck for Claude Code on the Corsair Xeneon Edge",
   "license": "MIT",
   "private": true,
@@ -11,6 +11,8 @@
     "start": "node bridge/cli.js",
     "hooks:install": "node bridge/cli.js install-hooks",
     "hooks:uninstall": "node bridge/cli.js uninstall-hooks",
+    "autostart": "node bridge/cli.js autostart",
+    "code": "node bridge/cli.js code",
     "test": "node --test test/*.test.js",
     "widget:validate": "npx --yes icuewidget-cli@latest validate widget",
     "widget:package": "npx --yes icuewidget-cli@latest package widget"

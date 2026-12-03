@@ -34,29 +34,54 @@ Claude Code  --hooks (HTTP)-->  bridge on 127.0.0.1:4517  --live events-->  scre
 
 Nothing leaves your computer. The bridge listens on 127.0.0.1 only.
 
-## Set up
+## Set up on Windows
 
-Needs Node 18 or newer.
+You need [Node.js](https://nodejs.org/) 18 or newer, iCUE 5.54 or newer, and Claude Code.
+Run these in PowerShell from the folder you cloned this repository into.
 
-```bash
-npm start                 # start the bridge; it prints a pairing code
-npm run hooks:install     # add the hooks to ~/.claude/settings.json (keeps a backup)
-```
+1. **Start the bridge.** It prints a pairing code.
 
-Start a new Claude Code session after installing the hooks. `npm run hooks:uninstall`
-removes them and leaves your other hooks alone.
+   ```powershell
+   npm start
+   ```
 
-Then put the screen on the Edge, one of two ways:
+2. **Connect Claude Code.** In a second PowerShell window:
 
-1. **iCUE widget** (Windows, iCUE 5.54 or newer): run `npm run widget:package`, import the
-   `.icuewidget` file in iCUE, add it to the Edge, and enter the pairing code in the
-   widget's settings.
-2. **Browser page** (any OS): open `http://localhost:4517/` on the Edge, full screen. iCUE's
-   built-in iFrame widget can point at the same address. No pairing code is needed,
-   because the page comes from the bridge itself.
+   ```powershell
+   npm run hooks:install
+   ```
+
+   This adds hook entries to `%USERPROFILE%\.claude\settings.json` and keeps a backup next
+   to it. Start a new Claude Code session afterwards. `npm run hooks:uninstall` removes them
+   and leaves your other hooks alone.
+
+3. **Put the screen on the Edge.** Either:
+
+   - **iCUE widget:** build the package with `npm run widget:package`, import the resulting
+     `edge-relay.icuewidget` in iCUE, add it to the Edge at the widest
+     size, and type the pairing code into the widget's settings. `npm run code` prints
+     the code again.
+   - **Browser page:** open `http://localhost:4517/` in a browser window on the Edge and
+     press F11. iCUE's built-in iFrame widget can point at the same address. No pairing
+     code is needed this way, because the page comes from the bridge itself.
+
+4. **Optional: start the bridge when you sign in.**
+
+   ```powershell
+   npm run autostart
+   ```
+
+   `node bridge/cli.js no-autostart` undoes it.
 
 Add `?demo` to the address, or turn on Demo mode in the widget settings, to see scripted
 sessions without Claude Code running.
+
+**If you run Claude Code inside WSL:** run the bridge and `hooks:install` inside WSL too,
+so the hooks and the bridge share one `localhost`. Windows reaches a WSL service on
+`localhost` by default, so the screen still connects.
+
+macOS and Linux work the same way with the browser page. Corsair's widget format is
+Windows only.
 
 ## Using it
 
