@@ -56,8 +56,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             app/target
-          key: windows-app-${{ hashFiles('app/Cargo.lock') }}
-          restore-keys: windows-app-
+          key: windows-app-v2-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: windows-app-v2-
       - name: Fetch the speech model and a test recording
         shell: bash
         run: |
