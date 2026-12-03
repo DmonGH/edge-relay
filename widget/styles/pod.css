@@ -1,0 +1,78 @@
+/* The 720 x 720 face sits in the middle; its background colour runs out to both edges. */
+:root { --u: 1vh; }
+@media (max-aspect-ratio: 1/1) { :root { --u: 1vw; } }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #201c18; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+
+.pod {
+  --bg: #201c18;
+  --ink: #f4ece4;
+  --dim: rgba(244, 236, 228, .56);
+  --line: rgba(244, 236, 228, .14);
+  --go: #3ddc6c;
+  --stop: #ff7a6b;
+  --face: min(100vh, 100vw);
+  --band: calc((100vw - var(--face)) / 2);
+  position: fixed; inset: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: Inter, "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  font-size: calc(var(--u) * 3);
+  user-select: none; -webkit-user-select: none;
+  overflow: hidden;
+}
+#face {
+  position: absolute; left: 50%; top: 50%;
+  width: var(--face); height: var(--face);
+  transform: translate(-50%, -50%);
+  touch-action: none;
+  display: block;
+}
+
+/* ---- the approval panel: in the right band when there is room, else along the bottom of the face ---- */
+.ask, .hint {
+  position: absolute; top: 50%; left: calc(50% + var(--face) / 2 + var(--u) * 5);
+  width: min(calc(var(--band) - var(--u) * 12), calc(var(--u) * 72));
+  transform: translateY(-50%);
+  display: flex; flex-direction: column; gap: calc(var(--u) * 1.4);
+  animation: ask-in .5s cubic-bezier(.22, 1, .36, 1);
+}
+.ask[hidden], .hint[hidden] { display: none; }
+@keyframes ask-in { from { opacity: 0; transform: translate(calc(var(--u) * -4), -50%); } }
+.ask-who { font-size: calc(var(--u) * 3.1); font-weight: 600; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ask-verb { font-size: calc(var(--u) * 5.2); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+.ask-what { font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, Menlo, monospace; font-size: calc(var(--u) * 2.9); line-height: 1.35; color: var(--ink); background: rgba(244, 236, 228, .07); border: 1px solid var(--line); border-radius: calc(var(--u) * 2.4); padding: calc(var(--u) * 2.2) calc(var(--u) * 2.6); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.ask-btns { display: grid; grid-template-columns: 1.3fr 1fr; gap: calc(var(--u) * 1.6); margin-top: calc(var(--u) * 1.6); }
+.ask-btn { height: calc(var(--u) * 13); border-radius: calc(var(--u) * 3.2); font-size: calc(var(--u) * 3.6); font-weight: 700; transition: transform .18s cubic-bezier(.22, 1, .36, 1), filter .2s, opacity .3s; }
+.ask-btn:active { transform: scale(.95); filter: brightness(1.15); }
+.ask-allow { background: var(--go); color: #06200f; }
+.ask-deny { background: rgba(255, 122, 107, .14); color: var(--stop); border: 1px solid rgba(255, 122, 107, .5); }
+.ask-later { grid-column: 1 / -1; height: calc(var(--u) * 9); font-size: calc(var(--u) * 2.8); font-weight: 600; color: var(--dim); background: rgba(244, 236, 228, .06); border: 1px solid var(--line); }
+.ask-btn.is-sent { opacity: .5; pointer-events: none; }
+.ask-more { font-size: calc(var(--u) * 2.5); color: var(--dim); min-height: 1.3em; }
+
+.hint-title { font-size: calc(var(--u) * 4.4); font-weight: 700; letter-spacing: -.02em; }
+.hint-text { font-size: calc(var(--u) * 2.9); line-height: 1.4; color: var(--dim); }
+.hint-text code { font-family: "JetBrains Mono", Consolas, ui-monospace, Menlo, monospace; color: var(--ink); }
+.hint .ask-later { margin-top: calc(var(--u) * 1.6); padding: 0 calc(var(--u) * 3); }
+
+/* Not enough room beside the face: a sheet over its lower part instead. */
+@media (max-aspect-ratio: 2/1) {
+  .ask, .hint {
+    left: 50%; top: auto; bottom: calc((100vh - var(--face)) / 2);
+    width: var(--face);
+    transform: translateX(-50%);
+    padding: calc(var(--u) * 3.2) calc(var(--u) * 4) calc(var(--u) * 4);
+    background: linear-gradient(rgba(32, 28, 24, 0), var(--bg) 14%);
+    padding-top: calc(var(--u) * 9);
+    animation-name: ask-up;
+  }
+  @keyframes ask-up { from { opacity: 0; transform: translate(-50%, 12%); } }
+  /* The speech bubble on the face already says what is being asked. */
+  .ask-who, .ask-verb, .ask-what { display: none; }
+  .ask-btns { grid-template-columns: 1.3fr 1fr 1fr; }
+  .ask-later { grid-column: auto; height: calc(var(--u) * 13); font-size: calc(var(--u) * 2.6); }
+  .ask-more { display: none; }
+}

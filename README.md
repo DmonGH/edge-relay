@@ -1,11 +1,16 @@
 # Edge Relay
 
-A touch command deck for Claude Code on the Corsair Xeneon Edge. Every Claude Code
-session on your computer shows up as a card on the strip. You can see at a glance which
-ones are working, which finished, and which need you, and you can allow or deny a
-permission request with a tap.
+Claude Code on the Corsair Xeneon Edge. Every Claude Code session on your computer shows
+up on the strip as an animated pet that acts out what the session is doing. You can see
+at a glance which sessions are working, which finished, and which need you, and you can
+allow or deny a permission request with a tap.
 
-![Edge Relay on a 2536x696 slot](docs/preview.png)
+![Edge Relay on the Xeneon Edge](docs/preview.png)
+
+The screen in the middle is the 720x720 face from
+[Autonomous Harness](https://github.com/autonomous-ai/autonomous-harness)'s Harness Pro
+device, compiled to WebAssembly and fed with your Claude Code sessions. Its background
+runs out to both edges of the strip. See [Credits](#credits).
 
 ## How it works
 
@@ -19,9 +24,13 @@ Claude Code  --hooks (HTTP)-->  bridge on 127.0.0.1:4517  --live events-->  scre
   hook events to it. When a permission request arrives and a screen is connected, the
   bridge holds the request until you tap Allow or Deny, or for 90 seconds, then hands the
   question back to the terminal. With no screen connected it never holds anything.
-- **Screen** (`widget/`): plain HTML, CSS and JavaScript. It is packaged as an iCUE widget
-  for the Xeneon Edge, and the bridge also serves it at `http://localhost:4517/` so it
-  runs in any browser window.
+- **Screen** (`widget/`): a web page. It is packaged as an iCUE widget for the Xeneon
+  Edge, and the bridge also serves it at `http://localhost:4517/` so it runs in any
+  browser window. `index.html` is the pet screen. `cards.html` is an alternative
+  screen of our own design that shows every session side by side as cards.
+- **Pet screen build** (`pod/`): `pod/build.sh` fetches the Harness Pro firmware at a
+  pinned commit and compiles its screen code to WebAssembly with plain clang. The built
+  module is committed as `widget/pod/pod.wasm.js`, so you only need this to rebuild.
 
 Nothing leaves your computer. The bridge listens on 127.0.0.1 only.
 
@@ -51,10 +60,17 @@ sessions without Claude Code running.
 
 ## Using it
 
-- Swipe sideways to move between sessions. Sessions that need you move to the front.
-- Tap a card for the full view: what you asked, the latest reply, and recent activity.
-- On a permission request: **Allow**, **Deny**, or **Ask in terminal** to hand it back.
-- Tap the cross on a finished card to clear it.
+The pet screen works like the device it comes from:
+
+- Home shows how many sessions there are and how many are working. Tap the card to go in.
+- In a session's room, the pet acts out the work and a bubble says what it is doing.
+  Swipe sideways for the next session. Swipe up from the bottom to go Home.
+- When a session finishes, its reply shows as a recap and a notice slides in.
+- On a permission request the pet asks, and **Allow**, **Deny** and **Ask in terminal**
+  appear beside the face.
+
+Voice input from the original device is not available here, because it depends on
+Autonomous's own service.
 
 ## Security
 
@@ -79,8 +95,9 @@ both use it, so the demo behaves like the real thing.
 Working and tested in a browser at every Xeneon Edge slot size:
 
 - bridge, hooks installer, pairing, hold and release of permission requests
-- touch UI with swipe carousel, detail view, approval buttons, demo mode
-- passes `icuewidget validate`
+- pet screen fed by live hook events, with taps, swipes and approval buttons
+- card screen with swipe carousel, detail view and approval buttons
+- demo mode, and `icuewidget validate` passes
 
 Not yet tested, because it needs the real hardware and a real session:
 
@@ -96,10 +113,15 @@ Not yet tested, because it needs the real hardware and a real session:
 
 ## Credits
 
-The idea of a desk screen for coding agents was inspired by
-[Autonomous Harness](https://github.com/autonomous-ai/autonomous-harness) (MIT). Edge Relay
-is an independent project with its own design and code, and is not affiliated with
-Autonomous or Corsair.
+The pet screen is the "Pod" interface of the Harness Pro firmware from
+[Autonomous Harness](https://github.com/autonomous-ai/autonomous-harness), copyright
+Autonomous, Inc., used under the MIT license. Its code, pet artwork and layout are
+theirs. `widget/pod/` holds their license and the licenses of the fonts baked into the
+build (Inter, JetBrains Mono, Liberation Sans). What this project adds is the build for
+the web, the bridge to Claude Code hooks, the approval buttons, and the card screen.
+
+Edge Relay is an independent personal project. It is not affiliated with or endorsed by
+Autonomous, Anthropic or Corsair.
 
 ## License
 

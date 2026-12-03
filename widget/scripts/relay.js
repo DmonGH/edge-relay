@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const BRIDGE_PORT = 4517;
+  const prop = (name) => window.RelayLink.prop(name);
   const $ = (id) => document.getElementById(id);
   const root = $('relay');
   const stage = $('stage');
@@ -602,101 +602,6 @@
     render();
   }
 
-  function liveTransport(base, token) {
-    let es = null;
-    let retry = 0;
-    let closed = false;
-    const q = token ? '?token=' + encodeURIComponent(token) : '';
-
-    function post(path, body) {
-      const headers = { 'Content-Type': 'application/json' };
-      if (token) headers.Authorization = 'Bearer ' + token;
-      return fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body || {}) }).catch(() => {});
-    }
-
-    function connect() {
-      if (closed) return;
-      try {
-        es = new EventSource(base + '/events' + q);
-      } catch (_) {
-        return fail();
-      }
-      es.addEventListener('open', () => setLink('live', 'Live'));
-      es.addEventListener('state', (e) => {
-        setLink('live', 'Live');
-        try {
-          receive(JSON.parse(e.data));
-        } catch (_) {}
-      });
-      es.addEventListener('error', fail);
-    }
-
-    function fail() {
-      if (closed) return;
-      if (es) es.close();
-      es = null;
-      // Keep the last known cards on screen, and say the link is down.
-      setLink('offline', 'Offline');
-      clearTimeout(retry);
-      retry = setTimeout(connect, 3000);
-    }
-
-    connect();
-    return {
-      decide: (id, decision) => post('/api/approvals/' + id, { decision }),
-      dismiss: (id) => post('/api/sessions/' + id + '/dismiss'),
-      stop: () => {
-        closed = true;
-        clearTimeout(retry);
-        if (es) es.close();
-      },
-    };
-  }
-
-  function prop(name) {
-    // iCUE may inject properties as globals or as locals of a wrapper function.
-    try {
-      if (Object.prototype.hasOwnProperty.call(window, name) && window[name] !== undefined) return window[name];
-      return Function('return typeof ' + name + ' !== "undefined" ? ' + name + ' : undefined')();
-    } catch (_) {
-      return undefined;
-    }
-  }
-
-  let activeKey = '';
-  function start() {
-    const params = new URLSearchParams(location.search);
-    const served = /^https?:$/.test(location.protocol) && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-    const token = String(prop('pairingCode') || params.get('code') || '').trim();
-    const demo = prop('demoMode') === true || params.has('demo') || start.forceDemo;
-
-    const key = demo ? 'demo' : served ? 'served' : 'token:' + token;
-    if (key === activeKey) return;
-    activeKey = key;
-    if (transport) transport.stop();
-    transport = null;
-    sessions = [];
-    render();
-
-    if (demo) {
-      setLink('demo', 'Demo');
-      transport = window.RelayDemo.start(receive);
-    } else if (served) {
-      setLink('connecting', 'Connecting');
-      transport = liveTransport('', '');
-    } else if (token) {
-      setLink('connecting', 'Connecting');
-      transport = liveTransport('http://localhost:' + BRIDGE_PORT, token);
-    } else {
-      setLink('setup', 'Not paired');
-    }
-  }
-
-  $('demoBtn').addEventListener('click', () => {
-    start.forceDemo = true;
-    start();
-  });
-
   function applyTheme() {
     const map = { textColor: '--text', accentColor: '--accent', backgroundColor: '--bg' };
     for (const name in map) {
@@ -707,15 +612,9 @@
     if (Number.isFinite(t)) root.style.setProperty('--bg-alpha', String(Math.max(0, Math.min(100, t)) / 100));
   }
 
-  function onIcue() {
-    applyTheme();
-    start();
-  }
-
-  // iCUE looks for this global.
-  window.icueEvents = { onDataUpdated: onIcue, onICUEInitialized: onIcue };
+  transport = window.RelayLink.start({ onState: receive, onLink: setLink, onProps: applyTheme });
+  $('demoBtn').addEventListener('click', () => transport.demo());
 
   new ResizeObserver(() => carousel.layout()).observe(stage);
   setInterval(tickTimers, 1000);
-  onIcue();
 })();
