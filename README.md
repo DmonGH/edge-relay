@@ -12,6 +12,34 @@ The screen in the middle is the 720x720 face from
 device, compiled to WebAssembly and fed with your Claude Code sessions. Its background
 runs out to both edges of the strip. See [Credits](#credits).
 
+## The Windows app
+
+The app is the easiest way to run Edge Relay. It is one program with the bridge built in, so there is nothing to start by hand.
+
+1. Download `Edge-Relay-setup.exe` from the [latest release](https://github.com/DmonGH/edge-relay/releases/latest) and run it. Windows may warn that the installer is unsigned; choose **More info**, then **Run anyway**.
+2. Open **Edge Relay**. It fills the Xeneon Edge if one is connected (any other screen can be picked in its settings), and on first run it connects Claude Code and sets itself to start with Windows. Both can be turned off in the settings, the button in the bottom right corner.
+3. Start Claude Code in any project and send it a message. The session appears on the screen.
+
+The app keeps itself up to date. Shortly after it starts, and every few hours after that, it looks at the latest release on GitHub. A newer version is downloaded, checked against the signature the app was built to trust, installed, and the app starts again, all while no conversation is running and nothing is waiting for an answer. The settings show the state, have **Check now**, and can turn automatic updates off, in which case a new version waits there for **Update now**.
+
+What it changes on your computer: it adds its hook entries to `%USERPROFILE%\.claude\settings.json` (a copy of the file is kept beside it first, and **Disconnect** in the settings takes the entries out again), keeps its own settings in `%USERPROFILE%\.edge-relay`, and adds a start-up entry for itself.
+
+On the screen:
+
+- **Home** is the resting character. **Tap it and talk.** Light runs out across the screen and moves with your voice, your words appear under the character as you say them, and when you stop talking they are sent to Claude as a new conversation. Tap the character again to finish sooner, or **Cancel** to throw it away. **Type** opens the text box instead. The app starts Claude Code itself in the project folder shown under the character (tap the folder to change it). No terminal is needed. Claude Code has to be installed and signed in on the computer.
+- **Voice runs on your computer.** The app records the microphone itself and reads the words with a speech model installed with it ([whisper.cpp](https://github.com/ggml-org/whisper.cpp), English, about 57 MB). No Windows voice window opens and no sound leaves the PC. Windows has to allow desktop apps to use the microphone (Settings, Privacy and security, Microphone).
+- In a conversation the **microphone button** does the same into the message box: it glows with your voice, the words land in the box, and **Send** sends them.
+- **A conversation** shows the whole reply as it is written, every command and file Claude touches (tap a row for its output), and **Allow** / **Deny** when it asks for permission. **Stop** halts a reply, **End** closes the conversation, **Back** returns to all sessions.
+- **Project** (in a conversation) shows what the project is made of: its size, languages, branch and recent changes, and a map of which files use which. The map reads imports in JavaScript, TypeScript, Python, Rust, C, CSS and HTML. Tap a file to see its links, then **Ask Claude about it**.
+- Sessions you start in a terminal still appear beside the others. Tap one to read its last reply; they are answered in their terminal.
+- With more sessions than fit, swipe sideways.
+
+Optional entries in `%USERPROFILE%\.edge-relay\config.json`: `"claudePath"` if Claude Code is somewhere the app does not look, and `"claudeArgs"`, a list of extra arguments for every session the app starts, for example `["--model", "opus"]`, and `"voiceModel"`, the path of a different whisper.cpp speech model (a larger one hears more accurately and takes longer).
+
+If you used the bridge from the command line before (`npm start`), close it before opening the app: both listen on port 4517.
+
+To build it yourself you need Rust and Node on Windows: `cd app`, then `npx @tauri-apps/cli@2 build`. The code is in `app/core` (the hook server and settings, with tests: `cargo test -p edge-relay-core`) and `app/src-tauri` (the window). The page it shows is `widget/`, shared with the iCUE widget below.
+
 ## How it works
 
 ```
@@ -139,6 +167,12 @@ Autonomous's own service.
 npm test                  # bridge tests
 npm run widget:validate   # Corsair's widget validator
 ```
+
+### Publishing an update
+
+Every change that lands on `main` with a new app version is published by the **Windows app** workflow. To publish from another branch, open **Actions > Windows app > Run workflow** on GitHub, pick the branch, tick **Publish this version as an update** and run it. The workflow builds the installer, signs it and publishes it as a GitHub release named after the app's version (in `app/src-tauri/tauri.conf.json` and both `Cargo.toml` files), with a `latest.json` beside it. A tag of the form `v1.2.3` on a commit with that version does the same. A version can be published once. Installed copies read that file and update themselves.
+
+Signing needs the repository secret `TAURI_SIGNING_PRIVATE_KEY` (**Settings > Secrets and variables > Actions**), and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has a password. The matching public key is in `tauri.conf.json` under `plugins.updater.pubkey`. The app only installs updates signed with that key, so a lost key means every copy has to be reinstalled by hand once with a new one: `npx @tauri-apps/cli signer generate` makes a new pair. Builds without the secret still produce an installer, only without the update signature.
 
 `widget/scripts/core.js` holds the session logic. The bridge and the widget's demo mode
 both use it, so the demo behaves like the real thing.

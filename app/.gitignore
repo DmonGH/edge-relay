@@ -1,0 +1,3 @@
+target/
+gen/
+src-tauri/models/*.bin

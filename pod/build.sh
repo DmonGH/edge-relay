@@ -14,8 +14,16 @@ if [[ ! -d "$src/devices/harness-pro" ]]; then
     git -C "$src" sparse-checkout set devices/harness-pro LICENSE
     git -C "$src" checkout "$UPSTREAM_REV"
 fi
-fw="$src/devices/harness-pro/firmware"
+up="$src/devices/harness-pro/firmware"
 mkdir -p "$work" "$out"
+
+# Work on a copy, with one change: the device redraws its moving parts on a 66 ms beat (about 15 fps) to spare
+# its small processor. A PC has no such limit, so the copy redraws on every display frame instead.
+fw="$work/firmware"
+rm -rf "$fw" && mkdir -p "$fw"
+cp -r "$up/main" "$up/scripts" "$up/fonts" "$fw/"
+sed -i -E 's/^(#define POD_PH_ANIM_MS) +66\b/\1 16/; s/^(#define POD_PET_STEP_MS) +33\b/\1 16/' "$fw/main/pod/pod_pet.h"
+grep -q 'POD_PH_ANIM_MS 16' "$fw/main/pod/pod_pet.h" || { echo "upstream timing constants moved" >&2; exit 1; }
 
 # The fonts are baked into C tables by upstream's generator (Liberation Sans stands in for Helvetica off macOS).
 python3 "$fw/scripts/gen_fonts.py" --font "${PRO_FONT:-$fw/fonts/LiberationSans-Regular.ttf}" --out "$work/pro_fonts.c"
