@@ -111,17 +111,22 @@ int EXPORT(pw_open_agent)(void)
     const pod_agent_t *a = pod_model_find(&U.model, t->agent);
     return a ? (int)pod_model_eff(&U.model, a) : -1;
 }
+// What is on screen: the view (pod_view_t) in the low byte, the depth of the stack above it.
+int EXPORT(pw_view)(void) { return U.nav.depth ? (int)U.nav.stack[U.nav.depth - 1].view | (U.nav.depth << 8) : -1; }
+// Step back one screen, as the device's back gesture does.
+void EXPORT(pw_back)(uint32_t now) { pod_nav_act(&U.nav, &U.model, POD_A_BACK, 0, now); force = true; }
 // Open an agent's room from anywhere (as the desktop's focus does), ignoring the quiet period after a touch.
 void EXPORT(pw_follow)(uint32_t now) { U.touched = false; pod_ui_focus(&U, args[0], now); force = true; }
 
 uint32_t EXPORT(pw_wake)(uint32_t now) { return pod_ui_wake_ms(&U, now); }
 
-// Draw if anything changed. Returns 1 when the pixel buffer was updated.
-int EXPORT(pw_frame)(uint32_t now)
+// Draw if anything changed, or regardless when `always` is set (the page asks for every display frame while
+// something on the face is moving). Returns 1 when the pixel buffer was updated.
+int EXPORT(pw_frame)(uint32_t now, int always)
 {
     bool tick = pod_ui_clock_tick(&U, now);
     bool changed = pod_ui_take_changed(&U);
-    if (!tick && !changed && !force) return 0;
+    if (!tick && !changed && !force && !always) return 0;
     force = false;
     ht_scene_clear(&S, ht_rgb(HT_THEME_CANVAS));
     pod_ui_render(&U, &S, now);

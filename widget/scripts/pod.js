@@ -1,23 +1,25 @@
-// Runs the Harness Pro screen (compiled to WebAssembly) on a centred canvas, feeds it the bridge's
-// sessions, passes touches in, and shows Allow / Deny beside it when a session asks for permission.
+// Shows one Harness Pro screen (compiled to WebAssembly) per session, side by side across the strip.
+// Each screen is its own copy of the module, fed one session, so it stays in that session's room.
+// Allow / Deny sit on the face of the session that asks.
 (function () {
   'use strict';
 
   const SIZE = 720;
+  const BLEND_MS = 50; // cross-fade between the screen's own drawn frames, so motion lands on every display frame
   const $ = (id) => document.getElementById(id);
   const root = $('pod');
-  const canvas = $('face');
-  const ctx = canvas.getContext('2d');
+  const track = $('track');
+  const dots = $('dots');
   const enc = new TextEncoder();
+  const now = () => Math.floor(performance.now()) >>> 0;
 
-  let wasm = null;
-  let image = null;
+  let module = null;
   let link = null;
   let latest = { serverTime: Date.now(), sessions: [] };
   let linkState = 'connecting';
-  let rosterKey = '';
-  const seen = new Map(); // session id -> what the screen was last told
-  const now = () => Math.floor(performance.now()) >>> 0;
+  let smooth = true;
+  const tiles = new Map(); // session id -> tile
+  let order = []; // session ids, left to right
 
   // ------------------------------------------------------------------ wasm
   function bytesFromBase64(b64) {
@@ -27,7 +29,7 @@
     return out;
   }
 
-  function setArg(i, text) {
+  function setArg(wasm, i, text) {
     const cap = wasm.pw_arg_bytes() - 1;
     let bytes = enc.encode(String(text == null ? '' : text));
     if (bytes.length > cap) {
@@ -41,12 +43,136 @@
     mem[at + bytes.length] = 0;
   }
 
-  function args() {
-    for (let i = 0; i < arguments.length; i++) setArg(i, arguments[i]);
+  function args(wasm) {
+    for (let i = 1; i < arguments.length; i++) setArg(wasm, i - 1, arguments[i]);
   }
 
-  // The screen keys agents by an id of at most 47 bytes.
-  const podId = (id) => String(id).slice(0, 47);
+  // Every screen holds a single agent, so one short id serves them all.
+  const POD_ID = 'session';
+
+  // ----------------------------------------------------------------- tiles
+  function makeCanvas() {
+    const c = document.createElement('canvas');
+    c.width = c.height = SIZE;
+    return c;
+  }
+
+  function addTile(s) {
+    const el = document.createElement('section');
+    el.className = 'tile is-out';
+    el.innerHTML =
+      '<div class="tile-face"><canvas width="720" height="720"></canvas>' +
+      '<div class="ask" hidden>' +
+      '<button type="button" class="ask-btn ask-allow" data-act="allow">Allow</button>' +
+      '<button type="button" class="ask-btn ask-deny" data-act="deny">Deny</button>' +
+      '<button type="button" class="ask-btn ask-later" data-act="terminal">Ask in terminal</button>' +
+      '</div>' +
+      '<div class="reader" hidden><div class="reader-head"><div><div class="reader-name"></div><div class="reader-state"></div></div>' +
+      '<button type="button" class="reader-close" aria-label="Close">Close</button></div><div class="reader-body"></div></div></div>';
+    const canvas = el.querySelector('canvas');
+    const tile = {
+      id: s.id,
+      el,
+      canvas,
+      ctx: canvas.getContext('2d'),
+      ask: el.querySelector('.ask'),
+      reader: el.querySelector('.reader'),
+      readerKey: '',
+      wasm: null,
+      image: null,
+      cur: null,
+      prev: null,
+      blendAt: -1,
+      lastAt: 0,
+      drawn: false,
+      bg: '',
+      name: null,
+      approval: '',
+      pointer: null,
+      seen: { status: 'new', prompt: '', activity: '', question: '', recap: '' },
+      leaving: false,
+    };
+    canvas.setAttribute('aria-label', s.title || s.project || 'Session');
+    tile.ask.addEventListener('click', (e) => onDecide(tile, e));
+    tile.reader.querySelector('.reader-close').addEventListener('click', () => closeReader(tile));
+    dragScroll(tile.reader.querySelector('.reader-body'));
+    bindTouch(tile);
+    tiles.set(s.id, tile);
+    track.appendChild(el);
+    void el.offsetWidth;
+    el.classList.remove('is-out');
+
+    WebAssembly.instantiate(module, {}).then((instance) => {
+      if (tile.leaving) return;
+      const wasm = instance.exports;
+      wasm.pw_init((Math.random() * 0xffffffff) >>> 0 || 1);
+      wasm.pw_link(1);
+      tile.image = tile.ctx.createImageData(SIZE, SIZE);
+      tile.cur = makeCanvas();
+      tile.prev = makeCanvas();
+      tile.wasm = wasm;
+      feed();
+    });
+    return tile;
+  }
+
+  function removeTile(tile) {
+    tile.leaving = true;
+    tile.wasm = null; // the copy is released with the tile
+    tiles.delete(tile.id);
+    tile.el.classList.add('is-out');
+    setTimeout(() => tile.el.remove(), 650);
+  }
+
+  function pop(tile) {
+    tile.el.classList.remove('is-pop');
+    void tile.el.offsetWidth;
+    tile.el.classList.add('is-pop');
+  }
+
+  // ---------------------------------------------------------------- layout
+  let fit = 1;
+  function layout() {
+    const w = root.clientWidth;
+    const h = root.clientHeight;
+    const face = Math.min(w, h) || 1;
+    fit = Math.max(1, Math.floor(w / face));
+    const shown = Math.max(1, Math.min(order.length, fit));
+    track.style.setProperty('--col', w / shown + 'px');
+    showDots();
+  }
+
+  function showDots() {
+    const pages = order.length > fit;
+    dots.hidden = !pages;
+    if (!pages) return;
+    if (dots.children.length !== order.length) {
+      dots.textContent = '';
+      for (let i = 0; i < order.length; i++) {
+        const d = document.createElement('i');
+        d.className = 'dot';
+        dots.appendChild(d);
+      }
+    }
+    const col = track.clientWidth / fit;
+    const first = Math.round(track.scrollLeft / col);
+    order.forEach((id, i) => {
+      const t = tiles.get(id);
+      dots.children[i].className = 'dot' + (i >= first && i < first + fit ? ' is-on' : '') + (t && t.approval ? ' is-ask' : '');
+    });
+  }
+
+  function reveal(tile) {
+    const col = track.clientWidth / fit;
+    const i = order.indexOf(tile.id);
+    const first = Math.round(track.scrollLeft / col);
+    if (i < 0 || (i >= first && i < first + fit)) return;
+    const to = i < first ? i : i - fit + 1;
+    track.scrollTo({ left: to * col, behavior: 'smooth' });
+  }
+
+  track.addEventListener('scroll', showDots, { passive: true });
+  window.addEventListener('resize', layout);
 
   // --------------------------------------------------------------- feeding
   function activityText(s) {
@@ -66,154 +192,177 @@
     return 'Waiting for your next message';
   }
 
-  function feed() {
-    if (!wasm) return;
+  // The face draws plain text, so take the Markdown marks out of what Claude wrote.
+  function plain(text, keepLines) {
+    let t = String(text || '')
+      .replace(/```[^\n]*\n?/g, '')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/^\s*[-*]\s+/gm, '• ')
+      .replace(/\[([^\]]+)\]\((?:[^)]+)\)/g, '$1');
+    if (!keepLines) t = t.replace(/\s*\n+\s*/g, ' ');
+    return t.trim();
+  }
+
+  const isBusy = (status) => status === 'working' || status === 'waiting' || status === 'attention';
+
+  function feedTile(tile, s) {
+    const wasm = tile.wasm;
     const t = now();
-    const list = latest.sessions.filter((s) => s.status !== 'ended');
-    const linked = linkState === 'live' || linkState === 'demo';
-    wasm.pw_link(linked ? 1 : 0);
+    const prev = tile.seen;
 
-    const key = list.map((s) => s.id + '\u0001' + (s.title || s.project) + '\u0001' + (s.machine || '')).join('\u0002');
-    if (key !== rosterKey) {
-      rosterKey = key;
+    const name = (s.title || s.project || 'Session') + '\u0001' + (s.machine || '');
+    if (name !== tile.name) {
+      tile.name = name;
       wasm.pw_roster_begin();
-      for (const s of list) {
-        args(podId(s.id), s.title || s.project, s.machine || 'This computer', 'Claude Code');
-        wasm.pw_roster_row();
-      }
-      args('', '', '', 'Claude Code');
+      args(wasm, POD_ID, s.title || s.project || 'Session', s.machine || 'This computer', 'Claude Code');
+      wasm.pw_roster_row();
+      args(wasm, '', '', '', 'Claude Code');
       wasm.pw_roster_end();
-      for (const id of [...seen.keys()]) if (!list.some((s) => s.id === id)) seen.delete(id);
-    }
-
-    let follow = null;
-    for (const s of list) {
-      const id = podId(s.id);
-      const prev = seen.get(s.id) || { status: 'new', prompt: '', activity: '', question: '', recap: '' };
-      const busy = s.status === 'working' || s.status === 'waiting' || s.status === 'attention';
-      const first = prev.status === 'new';
-
-      // A new turn: a new prompt, or work starting from rest.
-      const wasBusy = prev.status === 'working' || prev.status === 'waiting' || prev.status === 'attention';
-      if (busy && (!wasBusy || s.lastPrompt !== prev.prompt)) {
-        args(id, 'started', '');
-        wasm.pw_turn(0, t);
-        prev.activity = '';
-      }
-
-      const asking = !!s.approval || s.status === 'attention';
-      const q = asking ? questionText(s) : '';
-      if (q !== prev.question) {
-        if (prev.question) {
-          args(id);
-          wasm.pw_question_close();
-        }
-        if (q) {
-          args(id, q);
-          wasm.pw_question();
-          args(id, q);
-          wasm.pw_notify(0, 1, t);
-          if (s.approval && !s.approval.inTerminal) follow = id;
-        }
-      }
-
-      if (s.status === 'working') {
-        const text = activityText(s) || (prev.activity ? '' : s.lastPrompt ? 'Thinking about: ' + s.lastPrompt : '');
-        if (text && text !== prev.activity) {
-          const elapsed = Math.max(0, Math.round((latest.serverTime - s.statusSince) / 1000));
-          args(id, 'activity', text);
-          wasm.pw_turn(elapsed, t);
-          prev.activity = text;
-        }
-      }
-
-      if (s.status === 'done') {
-        const recap = s.lastMessage || 'Finished.';
-        if (recap !== prev.recap || prev.status !== 'done') {
-          if (prev.status !== 'done') {
-            args(id, 'done', '');
-            wasm.pw_turn(0, t);
-          }
-          args(id, recap);
-          wasm.pw_recap(first ? 1 : 0);
-          if (!first) {
-            args(id, '');
-            wasm.pw_notify(0, 0, t);
-          }
-          prev.recap = recap;
-        }
-      }
-
-      prev.status = s.status;
-      prev.prompt = s.lastPrompt;
-      prev.question = q;
-      seen.set(s.id, prev);
-    }
-
-    if (follow) {
-      args(follow);
+      args(wasm, POD_ID);
       wasm.pw_follow(t);
     }
-    showAsk();
+
+    const first = prev.status === 'new';
+    // A new turn: a new prompt, or work starting from rest.
+    if (isBusy(s.status) && (!isBusy(prev.status) || s.lastPrompt !== prev.prompt)) {
+      args(wasm, POD_ID, 'started', '');
+      wasm.pw_turn(0, t);
+      prev.activity = '';
+    }
+
+    const asking = !!s.approval || s.status === 'attention';
+    const q = asking ? questionText(s) : '';
+    if (q !== prev.question) {
+      if (prev.question) {
+        args(wasm, POD_ID);
+        wasm.pw_question_close();
+      }
+      if (q) {
+        args(wasm, POD_ID, q);
+        wasm.pw_question();
+        args(wasm, POD_ID);
+        wasm.pw_follow(t);
+      }
+    }
+
+    if (s.status === 'working') {
+      const text = activityText(s) || (prev.activity ? '' : s.lastPrompt ? 'Thinking about: ' + s.lastPrompt : '');
+      if (text && text !== prev.activity) {
+        const elapsed = Math.max(0, Math.round((latest.serverTime - s.statusSince) / 1000));
+        args(wasm, POD_ID, 'activity', text);
+        wasm.pw_turn(elapsed, t);
+        prev.activity = text;
+      }
+    }
+
+    if (s.status === 'done') {
+      const recap = plain(s.lastMessage) || 'Finished.';
+      if (recap !== prev.recap || prev.status !== 'done') {
+        if (prev.status !== 'done') {
+          args(wasm, POD_ID, 'done', '');
+          wasm.pw_turn(0, t);
+        }
+        args(wasm, POD_ID, recap);
+        wasm.pw_recap(first ? 1 : 0);
+        prev.recap = recap;
+      }
+    }
+
+    if (!first && prev.status !== s.status && (s.status === 'done' || asking)) pop(tile);
+    prev.status = s.status;
+    prev.prompt = s.lastPrompt;
+    prev.question = q;
+  }
+
+  function showAsk(tile, s) {
+    const id = s.approval && !s.approval.inTerminal ? s.approval.id : '';
+    if (id === tile.approval) return;
+    const had = tile.approval;
+    tile.approval = id;
+    tile.ask.querySelectorAll('.is-sent').forEach((b) => b.classList.remove('is-sent'));
+    tile.ask.hidden = true;
+    if (!id) return;
+    closeReader(tile);
+    void tile.ask.offsetWidth; // restart the entrance
+    tile.ask.hidden = false;
+    if (!had) reveal(tile);
+  }
+
+  function onDecide(tile, e) {
+    const b = e.target.closest('[data-act]');
+    if (!b || !tile.approval || !link) return;
+    b.classList.add('is-sent');
+    link.decide(tile.approval, b.dataset.act);
+  }
+
+  function feed() {
+    if (!module) return;
+    const list = latest.sessions.filter((s) => s.status !== 'ended');
+    const ids = new Set(list.map((s) => s.id));
+
+    for (const tile of [...tiles.values()]) if (!ids.has(tile.id)) removeTile(tile);
+    // Keep the order steady: a session takes the next place on the right and stays there.
+    order = order.filter((id) => ids.has(id));
+    const fresh = list.filter((s) => !tiles.has(s.id)).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+    for (const s of fresh) {
+      addTile(s);
+      order.push(s.id);
+    }
+    layout();
+
+    for (const s of list) {
+      const tile = tiles.get(s.id);
+      if (!tile) continue;
+      if (tile.wasm) feedTile(tile, s);
+      showAsk(tile, s);
+      if (!tile.reader.hidden) fillReader(tile);
+    }
+    showDots();
     showNote();
   }
 
-  // ------------------------------------------------------- approval panel
-  let shownApproval = '';
-  function pendingApprovals() {
-    return latest.sessions.filter((s) => s.approval && !s.approval.inTerminal).sort((a, b) => a.approval.askedAt - b.approval.askedAt);
-  }
-
-  function showAsk() {
-    const pending = pendingApprovals();
-    const panel = $('ask');
-    if (!pending.length) {
-      panel.hidden = true;
-      shownApproval = '';
-      return;
-    }
-    const s = pending[0];
-    if (shownApproval !== s.approval.id) {
-      shownApproval = s.approval.id;
-      $('askWho').textContent = s.title || s.project;
-      $('askVerb').textContent = s.approval.verb || 'Wants permission';
-      $('askWhat').textContent = s.approval.detail || s.approval.tool;
-      panel.querySelectorAll('.is-sent').forEach((b) => b.classList.remove('is-sent'));
-      panel.hidden = true; // restart the entrance animation
-      void panel.offsetWidth;
-    }
-    $('askMore').textContent = pending.length > 1 ? `${pending.length - 1} more waiting` : '';
-    panel.hidden = false;
-  }
-
-  $('ask').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-act]');
-    const s = pendingApprovals()[0];
-    if (!b || !s || !link) return;
-    b.classList.add('is-sent');
-    link.decide(s.approval.id, b.dataset.act);
-  });
-
   // ------------------------------------------------------------------ link
-  // Their screen shows a start-up splash until it has agents, which reads as "stuck". Until there is a
-  // session to show, cover it with a plain message that says what is going on and what to do.
+  // With no session there is nothing to draw, so say what is going on and what to do.
   const NOTES = {
     connecting: ['Connecting', 'Looking for the bridge on this computer.', false],
-    setup: ['Pair this screen', 'Start the bridge with <code>npm start</code>, then type the pairing code it prints into this widget\u2019s settings in iCUE. Dashes and capitals do not matter.', true],
+    setup: ['Pair this screen', 'Start the bridge with <code>npm start</code>, then type the pairing code it prints into this widget’s settings in iCUE. Dashes and capitals do not matter.', true],
     offline: ['Bridge offline', 'Start it with <code>npm start</code> in the edge-relay folder. If this is the iCUE widget, also check the pairing code in its settings. This screen reconnects on its own.', true],
-    live: ['Connected. No sessions yet', 'Start Claude Code in any project and it appears here. If nothing shows up, run <code>npm run hooks:install</code> once, then start a new Claude Code session.', true],
+    live: ['Connected. No sessions yet', 'Start Claude Code in any project and send it a message. It appears here with its first message. If nothing shows up, run <code>npm run hooks:install</code> once, then start a new Claude Code session.', true],
   };
+
+  // In the Windows app the bridge is built in, so the notes talk about the app instead.
+  function appNote() {
+    const st = window.RelayApp && window.RelayApp.status;
+    if (!st) return null;
+    if (st.bridgeError) return ['Edge Relay cannot listen', st.bridgeError, 'Quit', 'quit'];
+    if (linkState !== 'live') return null;
+    if (!st.hooksInstalled) {
+      const why = st.notice ? st.notice : 'One tap adds Edge Relay to Claude Code\u2019s settings, so every session reports here. A copy of the settings file is kept first.';
+      return ['Connect Claude Code', why, 'Connect Claude Code', 'connect'];
+    }
+    return ['Ready. No sessions yet', 'Start Claude Code in any project and send it a message. It appears here with its first message. Sessions that were already open need a restart first.', 'Preview with demo data', 'demo'];
+  }
 
   function showNote() {
     const count = latest.sessions.filter((s) => s.status !== 'ended').length;
-    const note = count ? null : NOTES[linkState];
+    const fromApp = appNote();
+    const web = NOTES[linkState];
+    const note = count ? null : fromApp || (web && [web[0], web[1], web[2] ? 'Preview with demo data' : '', 'demo', true]);
     root.classList.toggle('is-empty', !!note);
     $('hint').hidden = !note;
-    if (!note || showNote.last === linkState) return;
-    showNote.last = linkState;
+    $('pill').hidden = !(count && linkState === 'offline');
+    const key = note ? note.join('\u0001') : '';
+    if (!note || showNote.last === key) return;
+    showNote.last = key;
     $('hintTitle').textContent = note[0];
-    $('hintText').innerHTML = note[1];
+    if (note[4]) $('hintText').innerHTML = note[1]; // our own fixed text, with <code> in it
+    else $('hintText').textContent = note[1];
     $('demoBtn').hidden = !note[2];
+    $('demoBtn').textContent = note[2];
+    $('demoBtn').dataset.act = note[3];
   }
 
   function onLink(state) {
@@ -228,74 +377,189 @@
     feed();
   }
 
-  // ----------------------------------------------------------------- touch
-  function point(e) {
-    const r = canvas.getBoundingClientRect();
-    const x = Math.round(((e.clientX - r.left) / r.width) * SIZE);
-    const y = Math.round(((e.clientY - r.top) / r.height) * SIZE);
-    return [Math.max(0, Math.min(SIZE - 1, x)), Math.max(0, Math.min(SIZE - 1, y))];
+  function onProps() {
+    const v = window.RelayLink.prop('smoothMotion');
+    smooth = v !== false && !new URLSearchParams(location.search).has('crisp');
   }
 
-  let active = null;
-  canvas.addEventListener('pointerdown', (e) => {
-    if (!wasm || e.button || active !== null) return;
-    active = e.pointerId;
-    try {
-      canvas.setPointerCapture(e.pointerId);
-    } catch (_) {}
-    const [x, y] = point(e);
-    wasm.pw_touch(1, x, y, now());
-  });
-  canvas.addEventListener('pointermove', (e) => {
-    if (!wasm || e.pointerId !== active) return;
-    const [x, y] = point(e);
-    wasm.pw_touch(1, x, y, now());
-  });
-  canvas.addEventListener('pointerup', (e) => {
-    if (!wasm || e.pointerId !== active) return;
-    active = null;
-    const [x, y] = point(e);
-    wasm.pw_touch(0, x, y, now());
-  });
-  canvas.addEventListener('pointercancel', (e) => {
-    if (!wasm || e.pointerId !== active) return;
-    active = null;
-    wasm.pw_touch_cancel();
-  });
+  // ----------------------------------------------------------------- touch
+  // A tap on a session opens its last reply in full. A drag sideways moves between sessions: a finger does
+  // that through the browser's own panning, a mouse through the handler below. The face itself takes no
+  // touches: on the device a tap talks to the agent by voice, and there is no microphone behind this screen.
+  const SLOP = 12;
+
+  function settle() {
+    const col = track.clientWidth / fit;
+    track.scrollTo({ left: Math.round(track.scrollLeft / col) * col, behavior: 'smooth' });
+  }
+
+  function bindTouch(tile) {
+    const c = tile.el; // the whole column, so the space beside the face drags too
+    const end = () => {
+      tile.pointer = null;
+      track.classList.remove('is-dragging');
+    };
+    c.addEventListener('pointerdown', (e) => {
+      if (e.button || tile.pointer || e.target.closest('.ask, .reader')) return;
+      tile.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: 'tap', scroll: track.scrollLeft, mouse: e.pointerType === 'mouse' };
+      if (tile.pointer.mouse) {
+        try {
+          c.setPointerCapture(e.pointerId);
+        } catch (_) {}
+      }
+    });
+    c.addEventListener('pointermove', (e) => {
+      const p = tile.pointer;
+      if (!p || e.pointerId !== p.id) return;
+      const dx = e.clientX - p.x;
+      const dy = e.clientY - p.y;
+      if (p.mode === 'tap' && (Math.abs(dx) > SLOP || Math.abs(dy) > SLOP)) {
+        p.mode = p.mouse && order.length > fit && Math.abs(dx) > Math.abs(dy) ? 'row' : 'none';
+        if (p.mode === 'row') track.classList.add('is-dragging');
+      }
+      if (p.mode === 'row') track.scrollLeft = p.scroll - dx;
+    });
+    c.addEventListener('pointerup', (e) => {
+      const p = tile.pointer;
+      if (!p || e.pointerId !== p.id) return;
+      end();
+      if (p.mode === 'row') settle();
+      else if (p.mode === 'tap') openReader(tile);
+    });
+    c.addEventListener('pointercancel', (e) => {
+      if (tile.pointer && e.pointerId === tile.pointer.id) end();
+    });
+  }
+
+  // ---------------------------------------------------------------- reader
+  const STATUS = { working: 'Working', waiting: 'Asking', attention: 'Waiting for you', done: 'Done', idle: 'Idle' };
+
+  // A finger scrolls the reply by itself. A mouse (or a touch screen that reports as one) drags it.
+  function dragScroll(el) {
+    let from = null;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button) return;
+      from = { y: e.clientY, top: el.scrollTop };
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (from) el.scrollTop = from.top - (e.clientY - from.y);
+    });
+    const stop = () => (from = null);
+    el.addEventListener('pointerup', stop);
+    el.addEventListener('pointercancel', stop);
+  }
+
+  function fillReader(tile) {
+    const s = latest.sessions.find((x) => x.id === tile.id);
+    if (!s) return closeReader(tile);
+    const key = [s.status, s.lastPrompt, s.lastMessage, s.currentTool && s.currentTool.detail].join('\u0001');
+    if (key === tile.readerKey) return;
+    tile.readerKey = key;
+    const r = tile.reader;
+    r.querySelector('.reader-name').textContent = s.title || s.project || 'Session';
+    r.querySelector('.reader-state').textContent = [STATUS[s.status] || '', s.machine || ''].filter(Boolean).join(' · ');
+    const body = r.querySelector('.reader-body');
+    body.textContent = '';
+    const add = (label, text, cls) => {
+      if (!text) return;
+      const h = document.createElement('div');
+      h.className = 'reader-label';
+      h.textContent = label;
+      const d = document.createElement('div');
+      d.className = 'reader-text' + (cls ? ' ' + cls : '');
+      d.textContent = text;
+      body.append(h, d);
+    };
+    add('You asked', s.lastPrompt);
+    if (s.status === 'working') add('Now', activityText(s));
+    if (s.approval) add('Wants permission', questionText(s));
+    add(s.status === 'done' ? 'Reply' : 'Last reply', plain(s.lastMessage, true));
+    if (!body.children.length) add('Nothing yet', 'This session has not said anything yet.');
+  }
+
+  function openReader(tile) {
+    if (tile.approval) return; // the buttons are what matters now
+    tile.readerKey = '';
+    fillReader(tile);
+    tile.reader.hidden = false;
+    tile.reader.querySelector('.reader-body').scrollTop = 0;
+  }
+
+  function closeReader(tile) {
+    tile.reader.hidden = true;
+  }
 
   // ------------------------------------------------------------------ draw
-  function paintBands() {
-    // Run the face's own background colour out to the edges of the strip.
-    const p = image.data;
+  function paintBand(tile) {
+    // Run the face's own background colour out to the edges of its column.
+    const p = tile.image.data;
     const c = `rgb(${p[8]}, ${p[9]}, ${p[10]})`;
-    if (paintBands.last !== c) {
-      paintBands.last = c;
-      root.style.setProperty('--bg', c);
-      document.documentElement.style.background = c;
-      document.body.style.background = c;
+    if (tile.bg !== c) {
+      tile.bg = c;
+      tile.el.style.setProperty('--bg', c);
     }
   }
 
+  let frames = 0;
   function frame() {
-    if (wasm.pw_frame(now())) {
-      const view = new Uint8ClampedArray(wasm.memory.buffer, wasm.pw_pixels(), SIZE * SIZE * 4);
-      image.data.set(view);
-      ctx.putImageData(image, 0, 0);
-      paintBands();
+    const t = now();
+    frames++;
+    for (const tile of tiles.values()) {
+      const wasm = tile.wasm;
+      if (!wasm) continue;
+      // The face must stay in its session's room, whatever a stray swipe did.
+      if (frames % 90 === 0 && !tile.pointer && wasm.pw_open_agent() < 0) {
+        args(wasm, POD_ID);
+        wasm.pw_follow(t);
+      }
+      if (wasm.pw_frame(t, 0)) {
+        tile.image.data.set(new Uint8ClampedArray(wasm.memory.buffer, wasm.pw_pixels(), SIZE * SIZE * 4));
+        paintBand(tile);
+        // A face that already redraws on every display frame needs no help; fade only between slower steps.
+        const slow = t - tile.lastAt >= 40;
+        tile.lastAt = t;
+        if (smooth && tile.drawn && slow) {
+          const pc = tile.prev.getContext('2d');
+          pc.globalCompositeOperation = 'copy';
+          pc.drawImage(tile.canvas, 0, 0); // what is on screen now, even mid-fade
+          tile.cur.getContext('2d').putImageData(tile.image, 0, 0);
+          tile.blendAt = t;
+        } else {
+          tile.ctx.putImageData(tile.image, 0, 0);
+          tile.drawn = true;
+          tile.blendAt = -1;
+        }
+      }
+      if (tile.blendAt >= 0) {
+        const k = Math.min(1, (t - tile.blendAt + 16) / BLEND_MS);
+        tile.ctx.globalAlpha = 1;
+        tile.ctx.drawImage(tile.prev, 0, 0);
+        tile.ctx.globalAlpha = k;
+        tile.ctx.drawImage(tile.cur, 0, 0);
+        tile.ctx.globalAlpha = 1;
+        if (k >= 1) tile.blendAt = -1;
+      }
     }
     requestAnimationFrame(frame);
   }
 
   async function boot() {
-    const { instance } = await WebAssembly.instantiate(bytesFromBase64(window.POD_WASM_BASE64), {});
+    module = await WebAssembly.compile(bytesFromBase64(window.POD_WASM_BASE64));
     window.POD_WASM_BASE64 = '';
-    wasm = instance.exports;
-    wasm.pw_init((Math.random() * 0xffffffff) >>> 0 || 1);
-    image = ctx.createImageData(SIZE, SIZE);
-    link = window.RelayLink.start({ onState, onLink });
-    $('demoBtn').addEventListener('click', () => link.demo());
+    link = window.RelayLink.start({ onState, onLink, onProps });
+    onProps();
+    $('demoBtn').addEventListener('click', () => {
+      const act = $('demoBtn').dataset.act;
+      if (act === 'demo' || !window.RelayApp) link.demo();
+      else window.RelayApp.act(act);
+    });
+    // For the app's settings panel.
+    window.RelayPod = { demo: (on) => link.demo(on), refresh: () => showNote(), state: () => linkState };
+    if (window.RelayApp) window.RelayApp.attach();
+    layout();
     requestAnimationFrame(frame);
-    window.__pod = { wasm, now }; // for tests
+    window.__pod = { tiles, now }; // for tests
   }
 
   boot().catch((err) => {

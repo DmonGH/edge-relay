@@ -8,10 +8,11 @@
 
   <meta name="x-icue-property" content="pairingCode" data-label="'Pairing code'" data-type="textfield" data-default="''" />
   <meta name="x-icue-property" content="demoMode" data-label="'Demo mode'" data-type="switch" data-default="false" />
+  <meta name="x-icue-property" content="smoothMotion" data-label="'Smooth motion'" data-type="switch" data-default="true" />
 
   <script type="application/json" id="x-icue-groups">
   [
-    { "title": "'Edge Relay'", "properties": ["pairingCode", "demoMode"], "info": "'Run the Edge Relay bridge on this computer, then enter the pairing code it prints.'" }
+    { "title": "'Edge Relay'", "properties": ["pairingCode", "demoMode", "smoothMotion"], "info": "'Run the Edge Relay bridge on this computer, then enter the pairing code it prints.'" }
   ]
   </script>
 
@@ -19,19 +20,19 @@
 </head>
 <body>
   <div class="pod" id="pod" data-link="connecting">
-    <canvas id="face" width="720" height="720" aria-label="Agent screen"></canvas>
+    <div class="track" id="track"></div>
+    <div class="dots" id="dots" hidden></div>
+    <div class="pill" id="pill" hidden>Bridge offline. Reconnecting</div>
 
-    <aside class="ask" id="ask" hidden>
-      <div class="ask-who" id="askWho"></div>
-      <div class="ask-verb" id="askVerb"></div>
-      <div class="ask-what" id="askWhat"></div>
-      <div class="ask-btns">
-        <button type="button" class="ask-btn ask-allow" data-act="allow">Allow</button>
-        <button type="button" class="ask-btn ask-deny" data-act="deny">Deny</button>
-        <button type="button" class="ask-btn ask-later" data-act="terminal">Ask in terminal</button>
+    <button type="button" class="gear" id="gear" hidden="hidden" aria-label="Settings">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>
+    </button>
+    <div class="sheet" id="sheet" hidden="hidden">
+      <div class="sheet-card">
+        <div class="sheet-head"><div class="sheet-title">Edge Relay</div><button type="button" class="reader-close" data-set="close">Done</button></div>
+        <div class="sheet-rows" id="sheetRows"></div>
       </div>
-      <div class="ask-more" id="askMore"></div>
-    </aside>
+    </div>
 
     <aside class="hint" id="hint" hidden>
       <div class="hint-title" id="hintTitle"></div>
@@ -44,6 +45,7 @@
   <script src="scripts/core.js"></script>
   <script src="scripts/demo.js"></script>
   <script src="scripts/link.js"></script>
+  <script src="scripts/app.js"></script>
   <script src="scripts/pod.js"></script>
 </body>
 </html>

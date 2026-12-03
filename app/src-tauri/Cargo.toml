@@ -1,0 +1,16 @@
+[package]
+name = "edge-relay"
+version = "0.3.0"
+edition = "2021"
+license = "MIT"
+description = "Touch command deck for Claude Code on a Corsair Xeneon Edge."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+edge-relay-core = { path = "../core" }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"

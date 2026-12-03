@@ -5,8 +5,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+// SessionStart is left out: Claude Code does not run HTTP hooks for it. A session shows up with its first message.
 const EVENTS = [
-  'SessionStart',
   'SessionEnd',
   'UserPromptSubmit',
   'PreToolUse',

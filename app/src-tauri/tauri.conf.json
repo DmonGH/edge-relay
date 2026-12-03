@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Edge Relay",
+  "version": "0.3.0",
+  "identifier": "com.dmongh.edgerelay",
+  "build": {
+    "frontendDist": "../../widget"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Edge Relay",
+        "url": "index.html",
+        "width": 1280,
+        "height": 360,
+        "decorations": false,
+        "visible": false,
+        "backgroundColor": "#14110f"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "shortDescription": "Touch command deck for Claude Code",
+    "windows": {
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}

@@ -63,6 +63,59 @@
     };
   }
 
+  // Inside the Windows app there is no server to connect to: the app hands each hook event to this page,
+  // the page keeps the sessions, and a tap on Allow or Deny goes back to the app.
+  function inApp(onState, onLink) {
+    const T = window.__TAURI__;
+    const newId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
+    const state = new window.RelayCore.RelayState({ newId });
+    const held = new Map(); // the app's id for a held request -> the approval shown for it
+    let closed = false;
+    let unlisten = null;
+
+    state.on('change', () => !closed && onState(state.snapshot()));
+    const pruning = setInterval(() => state.prune(), 15000);
+
+    function onMessage(m) {
+      if (closed || !m) return;
+      if (m.type === 'release') {
+        const id = held.get(m.hold);
+        if (id) state.decide(id, 'terminal');
+        return;
+      }
+      if (m.type !== 'hook' || !m.evt) return;
+      const pending = state.apply(m.evt, { hold: !!m.hold });
+      if (!m.hold) return;
+      if (!pending) return void T.core.invoke('decide', { hold: m.hold, decision: 'terminal' });
+      held.set(m.hold, pending.approvalId);
+      pending.then((decision) => {
+        held.delete(m.hold);
+        T.core.invoke('decide', { hold: m.hold, decision: String(decision || 'terminal') }).catch(() => {});
+      });
+    }
+
+    T.event
+      .listen('relay', (e) => onMessage(e.payload))
+      .then((off) => {
+        unlisten = off;
+        if (closed) return off();
+        return T.core.invoke('ready');
+      })
+      .then(() => !closed && onLink('live', 'Live'))
+      .catch(() => !closed && onLink('offline', 'Offline'));
+
+    return {
+      decide: (id, decision) => state.decide(id, decision),
+      dismiss: (id) => state.dismiss(id),
+      stop: () => {
+        closed = true;
+        clearInterval(pruning);
+        state.releaseAll();
+        if (unlisten) unlisten();
+      },
+    };
+  }
+
   /**
    * start({ onState, onLink, onProps }) -> { decide, dismiss, demo() }
    * onLink(state, label): connecting | live | demo | offline | setup
@@ -77,7 +130,8 @@
       const served = /^https?:$/.test(location.protocol) && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
       const token = String(prop('pairingCode') || params.get('code') || '').trim();
       const demo = forceDemo || prop('demoMode') === true || params.has('demo');
-      const next = demo ? 'demo' : served ? 'served' : 'token:' + token;
+      const app = !!(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.event);
+      const next = demo ? 'demo' : app ? 'app' : served ? 'served' : 'token:' + token;
       if (next === key) return;
       key = next;
       if (transport) transport.stop();
@@ -87,6 +141,9 @@
       if (demo) {
         opts.onLink('demo', 'Demo');
         transport = window.RelayDemo.start(opts.onState);
+      } else if (app) {
+        opts.onLink('connecting', 'Connecting');
+        transport = inApp(opts.onState, opts.onLink);
       } else if (served) {
         opts.onLink('connecting', 'Connecting');
         transport = live('', '', opts.onState, opts.onLink);
@@ -108,8 +165,8 @@
     return {
       decide: (id, decision) => transport && transport.decide(id, decision),
       dismiss: (id) => transport && transport.dismiss(id),
-      demo: () => {
-        forceDemo = true;
+      demo: (on) => {
+        forceDemo = on !== false;
         choose();
       },
     };

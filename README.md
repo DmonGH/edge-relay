@@ -12,6 +12,22 @@ The screen in the middle is the 720x720 face from
 device, compiled to WebAssembly and fed with your Claude Code sessions. Its background
 runs out to both edges of the strip. See [Credits](#credits).
 
+## The Windows app
+
+The app is the easiest way to run Edge Relay. It is one program with the bridge built in, so there is nothing to start by hand.
+
+1. Download `edge-relay-windows-installer` from the latest run under **Actions > Windows app** on GitHub, unzip it and run the installer. Windows may warn that the installer is unsigned; choose **More info**, then **Run anyway**.
+2. Open **Edge Relay**. It fills the Xeneon Edge if one is connected (any other screen can be picked in its settings), and on first run it connects Claude Code and sets itself to start with Windows. Both can be turned off in the settings, the button in the bottom right corner.
+3. Start Claude Code in any project and send it a message. The session appears on the screen.
+
+What it changes on your computer: it adds its hook entries to `%USERPROFILE%\.claude\settings.json` (a copy of the file is kept beside it first, and **Disconnect** in the settings takes the entries out again), keeps its own settings in `%USERPROFILE%\.edge-relay`, and adds a start-up entry for itself.
+
+On the screen: each session has its own character, side by side. Tap a session to read its last reply in full, and **Close** to go back. When a session asks for permission, **Allow**, **Deny** and **Ask in terminal** appear on it. With more sessions than fit, swipe sideways.
+
+If you used the bridge from the command line before (`npm start`), close it before opening the app: both listen on port 4517.
+
+To build it yourself you need Rust and Node on Windows: `cd app`, then `npx @tauri-apps/cli@2 build`. The code is in `app/core` (the hook server and settings, with tests: `cargo test -p edge-relay-core`) and `app/src-tauri` (the window). The page it shows is `widget/`, shared with the iCUE widget below.
+
 ## How it works
 
 ```

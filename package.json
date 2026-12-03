@@ -1,6 +1,6 @@
 {
   "name": "edge-relay",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Touch command deck for Claude Code on the Corsair Xeneon Edge",
   "license": "MIT",
   "private": true,

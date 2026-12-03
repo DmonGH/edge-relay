@@ -1,0 +1,52 @@
+name: Windows app
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Bridge tests
+        run: npm test
+      - name: Core tests
+        working-directory: app
+        run: cargo test -p edge-relay-core
+
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: windows-app-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: windows-app-
+      - name: Build the installer
+        working-directory: app
+        run: npx --yes @tauri-apps/cli@2 build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edge-relay-windows-installer
+          path: app/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
