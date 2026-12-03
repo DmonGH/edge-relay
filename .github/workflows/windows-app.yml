@@ -103,7 +103,7 @@ jobs:
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "Signing key found: building the installer with its update signature."
             npx --yes @tauri-apps/cli@2 build --config src-tauri/tauri.release.conf.json
-          elif [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ] || [ "$PUBLISH" = "true" ]; then
+          elif [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ] || [ "$PUBLISH" = "true" ] || [ "$GITHUB_REF" = "refs/heads/main" ]; then
             echo "::error::A release needs the repository secret TAURI_SIGNING_PRIVATE_KEY. See README, 'Publishing an update'."
             exit 1
           else
@@ -119,11 +119,12 @@ jobs:
             app/target/release/bundle/nsis/*.exe.sig
           if-no-files-found: error
 
-  # Publishes the signed installer as a GitHub release named after the app's version, when the
-  # workflow is run by hand with "publish" ticked or a tag v1.2.3 is pushed. Installed copies of
-  # the app read latest.json from the newest release and update themselves from it.
+  # Publishes the signed installer as a GitHub release named after the app's version. Runs for
+  # every change that lands on main (a version that is already out is left alone), when the
+  # workflow is run by hand with "publish" ticked, and for a tag v1.2.3. Installed copies of the
+  # app read latest.json from the newest release and update themselves from it.
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     needs: [test, build]
     runs-on: ubuntu-latest
     permissions:
@@ -150,8 +151,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "::error::Version ${RELEASE_TAG#v} is already published. Raise the app's version to publish again."
-            exit 1
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > published.txt 2> /dev/null; then
+            if grep -qx latest.json published.txt; then
+              echo "::notice::Version ${RELEASE_TAG#v} is already published. Raise the app's version to publish again."
+              exit 0
+            fi
+            # A release made by hand on GitHub for this version: give it the files.
+            gh release upload "$RELEASE_TAG" release/Edge-Relay-setup.exe release/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Edge Relay ${RELEASE_TAG#v}" --notes-file release/notes.md --latest
           fi
-          gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Edge Relay ${RELEASE_TAG#v}" --notes-file release/notes.md --latest

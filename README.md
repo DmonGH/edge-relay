@@ -170,7 +170,7 @@ npm run widget:validate   # Corsair's widget validator
 
 ### Publishing an update
 
-On GitHub, open **Actions > Windows app > Run workflow**, pick the branch, tick **Publish this version as an update** and run it. The workflow builds the installer, signs it and publishes it as a GitHub release named after the app's version (in `app/src-tauri/tauri.conf.json` and both `Cargo.toml` files), with a `latest.json` beside it. A tag of the form `v1.2.3` on a commit with that version does the same. A version can be published once. Installed copies read that file and update themselves.
+Every change that lands on `main` with a new app version is published by the **Windows app** workflow. To publish from another branch, open **Actions > Windows app > Run workflow** on GitHub, pick the branch, tick **Publish this version as an update** and run it. The workflow builds the installer, signs it and publishes it as a GitHub release named after the app's version (in `app/src-tauri/tauri.conf.json` and both `Cargo.toml` files), with a `latest.json` beside it. A tag of the form `v1.2.3` on a commit with that version does the same. A version can be published once. Installed copies read that file and update themselves.
 
 Signing needs the repository secret `TAURI_SIGNING_PRIVATE_KEY` (**Settings > Secrets and variables > Actions**), and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has a password. The matching public key is in `tauri.conf.json` under `plugins.updater.pubkey`. The app only installs updates signed with that key, so a lost key means every copy has to be reinstalled by hand once with a new one: `npx @tauri-apps/cli signer generate` makes a new pair. Builds without the secret still produce an installer, only without the update signature.
 
