@@ -1,0 +1,20 @@
+{
+  "author": "DmonGH",
+  "id": "com.dmongh.edgerelay",
+  "name": "Edge Relay",
+  "description": "Touch command deck for Claude Code. See every session, and allow or deny permission requests with a tap.",
+  "version": "0.1.0",
+  "preview_icon": "resources/icon.svg",
+  "min_app_version": "5.54",
+  "min_framework_version": "1.10.0",
+  "os": [
+    { "platform": "windows" }
+  ],
+  "supported_devices": [
+    { "type": "dashboard_lcd", "features": ["sensor-screen"] }
+  ],
+  "interactive": true,
+  "permissions": [
+    { "type": "url", "domain": "localhost", "port": 4517 }
+  ]
+}
