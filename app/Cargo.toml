@@ -8,3 +8,8 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The speech library's C++ is built for speed even though the app is built for size. Without this
+# the Windows build of it is made with "MinSizeRel" and reads speech about ten times slower.
+[profile.release.package.whisper-rs-sys]
+opt-level = 3

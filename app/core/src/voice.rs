@@ -625,6 +625,7 @@ mod tests {
 
     /// The real model on a real recording. Runs when EDGE_RELAY_TEST_MODEL and EDGE_RELAY_TEST_WAV
     /// point at a model and a 16 kHz mono 16-bit recording, as they do in the GitHub checks.
+    #[cfg(feature = "whisper")]
     #[test]
     fn the_real_model_reads_a_real_recording() {
         let (Ok(model), Ok(wav)) = (std::env::var("EDGE_RELAY_TEST_MODEL"), std::env::var("EDGE_RELAY_TEST_WAV")) else {
@@ -634,6 +635,16 @@ mod tests {
         let bytes = std::fs::read(wav).unwrap();
         let data = bytes.windows(4).position(|w| w == b"data").expect("a wav file") + 8;
         let samples: Vec<f32> = bytes[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+
+        // Speed matters as much as accuracy: time one pass over the 11 second recording.
+        eprintln!("speech library: {}", whisper_rs::print_system_info());
+        let direct = Whisper::load(Path::new(&model)).unwrap();
+        let began = Instant::now();
+        let heard = direct.transcribe(&samples).unwrap();
+        let took = began.elapsed();
+        eprintln!("one pass over 11 s of speech took {} ms: {heard}", took.as_millis());
+        assert!(took < Duration::from_secs(15), "reading speech is far too slow: {took:?}");
+        drop(direct);
 
         let (sink, seen) = collect();
         let v = Voice::new(sink);
