@@ -1,6 +1,6 @@
 [package]
 name = "edge-relay"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 license = "MIT"
 description = "Touch command deck for Claude Code on a Corsair Xeneon Edge."
@@ -16,6 +16,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy"] }
 
 [features]
 default = ["whisper"]

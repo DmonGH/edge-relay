@@ -79,6 +79,7 @@
     function onMessage(m) {
       if (closed || !m) return;
       if (m.type === 'voice') return void (window.RelayVoice && window.RelayVoice.onEvent(m));
+      if (m.type === 'update') return void (window.RelayApp && window.RelayApp.onUpdate(m));
       if (m.type === 'agent' || m.type === 'agent_exit') return void (window.RelayChat && window.RelayChat.onAgent(m));
       if (m.type === 'release') {
         const id = held.get(m.hold);

@@ -33,6 +33,17 @@ struct Shared {
     machine: String,
     notice: Mutex<Option<String>>,
     voice: Arc<Voice>,
+    update: Mutex<UpdateState>,
+}
+
+/// What is known about a newer version of the app.
+#[derive(Default, Clone)]
+struct UpdateState {
+    /// The newer version waiting to be installed, if there is one.
+    ready: Option<String>,
+    /// Why the last check or install did not work.
+    error: Option<String>,
+    installing: bool,
 }
 
 impl Shared {
@@ -100,6 +111,7 @@ fn decide(shared: State<Shared>, hold: String, decision: String) -> bool {
 fn status(app: AppHandle, shared: State<Shared>) -> Value {
     let file = hooks::settings_file();
     let hooks_installed = shared.with_hook_options(|o| hooks::installed(&file, o));
+    let update = shared.update.lock().unwrap().clone();
     let cfg = shared.config.lock().unwrap();
     json!({
         "version": app.package_info().version.to_string(),
@@ -115,6 +127,10 @@ fn status(app: AppHandle, shared: State<Shared>) -> Value {
         "code": cfg.pretty_token(),
         "claudeFound": shared.agents.has_launcher(),
         "voiceReady": shared.voice.ready(),
+        "update": update.ready,
+        "updateError": update.error,
+        "updating": update.installing,
+        "autoUpdate": !cfg.flag("manualUpdates"),
         "project": cfg.text("project"),
         "projects": cfg.list("projects"),
     })
@@ -257,6 +273,126 @@ fn quit(app: AppHandle, shared: State<Shared>) {
     app.exit(0);
 }
 
+// ----------------------------------------------------------------- updates
+//
+// New versions are published as signed releases on GitHub. The app looks for one shortly after it
+// starts and every few hours after that, and installs it by itself when nothing is going on.
+
+/// Ask GitHub whether there is a newer version. Returns its number if so.
+async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let updater = app.updater().map_err(|e| format!("Updates are not set up in this build: {e}"))?;
+    updater.check().await.map_err(|e| format!("Could not check for updates: {e}"))
+}
+
+fn note_update(app: &AppHandle, change: impl FnOnce(&mut UpdateState)) {
+    let shared = app.state::<Shared>();
+    let now = {
+        let mut state = shared.update.lock().unwrap();
+        change(&mut state);
+        state.clone()
+    };
+    let _ = app.emit("relay", json!({ "type": "update", "version": now.ready, "error": now.error, "installing": now.installing }));
+}
+
+/// Look for a newer version and remember what was found.
+async fn check_update(app: &AppHandle) -> Option<tauri_plugin_updater::Update> {
+    match find_update(app).await {
+        Ok(found) => {
+            let version = found.as_ref().map(|u| u.version.clone());
+            note_update(app, |s| {
+                s.ready = version;
+                s.error = None;
+            });
+            found
+        }
+        Err(e) => {
+            note_update(app, |s| s.error = Some(e));
+            None
+        }
+    }
+}
+
+/// Download the update, check its signature, install it and start the new version.
+async fn install_update(app: &AppHandle, update: tauri_plugin_updater::Update) {
+    note_update(app, |s| {
+        s.installing = true;
+        s.error = None;
+    });
+    let closing = app.clone();
+    let done = update
+        .download_and_install(
+            |_, _| {},
+            move || {
+                // The installer replaces the program, so nothing of ours may still be running.
+                let shared = closing.state::<Shared>();
+                if let Some(bridge) = &shared.bridge {
+                    bridge.set_ready(false);
+                }
+                shared.agents.stop_all();
+            },
+        )
+        .await;
+    match done {
+        // On Windows the installer has taken over by now and this line is not reached.
+        Ok(()) => app.restart(),
+        Err(e) => note_update(app, |s| {
+            s.installing = false;
+            s.error = Some(format!("The update could not be installed: {e}"));
+        }),
+    }
+}
+
+/// True when installing would not interrupt anything: no conversation running, nobody talking.
+fn idle(app: &AppHandle) -> bool {
+    let shared = app.state::<Shared>();
+    shared.agents.count() == 0 && !shared.voice.listening()
+}
+
+fn watch_for_updates(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio_sleep(Duration::from_secs(20)).await;
+        loop {
+            let automatic = !app.state::<Shared>().config.lock().unwrap().flag("manualUpdates");
+            let found = check_update(&app).await;
+            if let (Some(update), true) = (found, automatic) {
+                // Wait for a quiet moment rather than cutting a conversation off.
+                while !idle(&app) {
+                    tokio_sleep(Duration::from_secs(60)).await;
+                }
+                install_update(&app, update).await;
+            }
+            tokio_sleep(Duration::from_secs(4 * 60 * 60)).await;
+        }
+    });
+}
+
+/// Sleep without holding a thread of the async runtime.
+async fn tokio_sleep(time: Duration) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(time)).await;
+}
+
+/// Settings: look for a newer version now, and install it if there is one.
+#[tauri::command]
+async fn update_now(app: AppHandle) -> Result<bool, String> {
+    match check_update(&app).await {
+        Some(update) => {
+            install_update(&app, update).await;
+            Ok(true)
+        }
+        None => match app.state::<Shared>().update.lock().unwrap().error.clone() {
+            Some(e) => Err(e),
+            None => Ok(false),
+        },
+    }
+}
+
+/// Settings: whether new versions install themselves.
+#[tauri::command]
+fn set_auto_update(shared: State<Shared>, on: bool) -> Result<(), String> {
+    shared.config.lock().unwrap().set_flag("manualUpdates", !on).map_err(|e| e.to_string())
+}
+
 // ------------------------------------------------------------------- start
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -321,7 +457,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     agents.set_extra(cfg.list("claudeArgs"));
 
     let wanted = cfg.text("monitor");
-    app.manage(Shared { config: Mutex::new(cfg), bridge, agents, bridge_error, machine, notice: Mutex::new(notice), voice: speech });
+    app.manage(Shared { config: Mutex::new(cfg), bridge, agents, bridge_error, machine, notice: Mutex::new(notice), voice: speech, update: Mutex::new(UpdateState::default()) });
+    watch_for_updates(app.handle().clone());
 
     let window = app.get_webview_window("main").ok_or("the main window is missing")?;
     place(&window, wanted);
@@ -339,9 +476,10 @@ fn main() {
         }))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             ready, decide, status, set_hooks, set_autostart, set_lan, next_screen, quit, agent_start, agent_send, agent_interrupt, agent_stop,
-            pick_folder, set_project, voice_start, voice_stop, voice_cancel, project_scan
+            pick_folder, set_project, voice_start, voice_stop, voice_cancel, project_scan, update_now, set_auto_update
         ])
         .setup(setup)
         .build(tauri::generate_context!())

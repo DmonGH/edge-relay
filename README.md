@@ -16,9 +16,11 @@ runs out to both edges of the strip. See [Credits](#credits).
 
 The app is the easiest way to run Edge Relay. It is one program with the bridge built in, so there is nothing to start by hand.
 
-1. Download `edge-relay-windows-installer` from the latest run under **Actions > Windows app** on GitHub, unzip it and run the installer. Windows may warn that the installer is unsigned; choose **More info**, then **Run anyway**.
+1. Download `Edge-Relay-setup.exe` from the [latest release](https://github.com/DmonGH/edge-relay/releases/latest) and run it. Windows may warn that the installer is unsigned; choose **More info**, then **Run anyway**.
 2. Open **Edge Relay**. It fills the Xeneon Edge if one is connected (any other screen can be picked in its settings), and on first run it connects Claude Code and sets itself to start with Windows. Both can be turned off in the settings, the button in the bottom right corner.
 3. Start Claude Code in any project and send it a message. The session appears on the screen.
+
+The app keeps itself up to date. Shortly after it starts, and every few hours after that, it looks at the latest release on GitHub. A newer version is downloaded, checked against the signature the app was built to trust, installed, and the app starts again, all while no conversation is running and nothing is waiting for an answer. The settings show the state, have **Check now**, and can turn automatic updates off, in which case a new version waits there for **Update now**.
 
 What it changes on your computer: it adds its hook entries to `%USERPROFILE%\.claude\settings.json` (a copy of the file is kept beside it first, and **Disconnect** in the settings takes the entries out again), keeps its own settings in `%USERPROFILE%\.edge-relay`, and adds a start-up entry for itself.
 
@@ -165,6 +167,12 @@ Autonomous's own service.
 npm test                  # bridge tests
 npm run widget:validate   # Corsair's widget validator
 ```
+
+### Publishing an update
+
+A tag of the form `v1.2.3` on a commit whose app version is `1.2.3` (in `app/src-tauri/tauri.conf.json` and both `Cargo.toml` files) makes the **Windows app** workflow build the installer, sign it and publish it as a GitHub release with a `latest.json` beside it. Installed copies read that file and update themselves.
+
+Signing needs the repository secret `TAURI_SIGNING_PRIVATE_KEY` (**Settings > Secrets and variables > Actions**), and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has a password. The matching public key is in `tauri.conf.json` under `plugins.updater.pubkey`. The app only installs updates signed with that key, so a lost key means every copy has to be reinstalled by hand once with a new one: `npx @tauri-apps/cli signer generate` makes a new pair. Builds without the secret still produce an installer, only without the update signature.
 
 `widget/scripts/core.js` holds the session logic. The bridge and the widget's demo mode
 both use it, so the demo behaves like the real thing.

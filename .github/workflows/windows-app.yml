@@ -3,6 +3,7 @@ name: Windows app
 on:
   push:
     branches: [main]
+    tags: ['v*'] # a version tag publishes that version as an update
   pull_request:
   workflow_dispatch:
 
@@ -80,11 +81,54 @@ jobs:
             echo "== $f"
             grep -E "^(CMAKE_BUILD_TYPE|CMAKE_C_FLAGS|CMAKE_C_FLAGS_RELEASE|CMAKE_CXX_FLAGS_RELEASE|CMAKE_GENERATOR|GGML_NATIVE|GGML_AVX2)[:=]" "$f" || true
           done
+      # With the signing key present the build also makes the signed file the app's own updater
+      # accepts. Without it (a fork, or before the key is added) the installer is built unsigned.
       - name: Build the installer
         working-directory: app
-        run: npx --yes @tauri-apps/cli@2 build
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "Signing key found: building the installer with its update signature."
+            npx --yes @tauri-apps/cli@2 build --config src-tauri/tauri.release.conf.json
+          elif [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+            echo "::error::A release needs the repository secret TAURI_SIGNING_PRIVATE_KEY. See README, 'Publishing an update'."
+            exit 1
+          else
+            echo "No signing key: building an installer without an update signature."
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            npx --yes @tauri-apps/cli@2 build
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: edge-relay-windows-installer
-          path: app/target/release/bundle/nsis/*.exe
+          path: |
+            app/target/release/bundle/nsis/*.exe
+            app/target/release/bundle/nsis/*.exe.sig
           if-no-files-found: error
+
+  # A version tag (v1.2.3) publishes the signed installer as a GitHub release. Installed copies of
+  # the app read latest.json from the newest release and update themselves from it.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: edge-relay-windows-installer
+          path: installer
+      - name: Prepare the release files
+        run: node scripts/release-files.js installer release "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY}"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" release/* --title "Edge Relay ${GITHUB_REF_NAME#v}" --notes-file release/notes.md --latest

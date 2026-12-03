@@ -5,10 +5,46 @@
   if (!T || !T.core) return;
   const $ = (id) => document.getElementById(id);
   const call = (name, args) => T.core.invoke(name, args || {});
-  const app = { status: null, attach, act };
+  const app = { status: null, attach, act, onUpdate };
   window.RelayApp = app;
   let error = '';
   let demo = false;
+  let checked = ''; // what the last "Check now" found
+
+  // The app found a newer version, started installing it, or failed to.
+  function onUpdate(m) {
+    if (!app.status) return;
+    app.status.update = m.version || null;
+    app.status.updateError = m.error || null;
+    app.status.updating = !!m.installing;
+    if (!$('sheet').hidden) draw();
+  }
+
+  function updateRows(st) {
+    const auto = st.autoUpdate !== false;
+    let first;
+    if (st.updating) first = row('Updating', 'Installing version ' + (st.update || 'new') + '. Edge Relay restarts by itself in a moment.', '', '', '');
+    else if (st.update)
+      first = row(
+        'Version ' + st.update + ' is ready',
+        st.updateError || (auto ? 'It installs by itself when no conversation is running. Or install it now.' : 'Install it when you are ready. Edge Relay restarts.'),
+        'Update now',
+        'update',
+        'go'
+      );
+    else
+      first = row(
+        'Updates',
+        st.updateError || checked || (auto ? 'Edge Relay looks for new versions by itself.' : 'Edge Relay tells you here when a new version is out.'),
+        'Check now',
+        'update',
+        ''
+      );
+    return [
+      first,
+      row('Automatic updates', auto ? 'On. New versions install when no conversation is running.' : 'Off. New versions wait for you to install them.', auto ? 'Turn off' : 'Turn on', auto ? 'upd-off' : 'upd-on', auto ? '' : 'go'),
+    ];
+  }
 
   function refresh() {
     return call('status')
@@ -67,6 +103,7 @@
         st.lan ? 'lan-off' : 'lan-on',
         ''
       ),
+      ...updateRows(st),
       row('Demo', demo ? 'Showing made-up sessions.' : 'Preview the screen with made-up sessions.', demo ? 'Stop demo' : 'Show demo', demo ? 'demo-off' : 'demo', ''),
       row('Edge Relay ' + st.version, 'Asks wait on this screen for up to ' + st.holdSeconds + ' seconds, then the terminal asks.', 'Quit', 'quit', 'stop')
     );
@@ -74,6 +111,7 @@
 
   function act(name) {
     error = '';
+    if (name !== 'close') checked = '';
     let job = Promise.resolve();
     if (name === 'close') $('sheet').hidden = true;
     else if (name === 'connect') job = call('set_hooks', { on: true });
@@ -82,6 +120,18 @@
     else if (name === 'auto-off') job = call('set_autostart', { on: false });
     else if (name === 'lan-on') job = call('set_lan', { on: true });
     else if (name === 'lan-off') job = call('set_lan', { on: false });
+    else if (name === 'upd-on') job = call('set_auto_update', { on: true });
+    else if (name === 'upd-off') job = call('set_auto_update', { on: false });
+    else if (name === 'update') {
+      checked = 'Checking…';
+      draw();
+      job = call('update_now').then((found) => {
+        checked = found ? '' : 'You have the newest version.';
+      }, (e) => {
+        checked = '';
+        throw e;
+      });
+    }
     else if (name === 'screen') job = call('next_screen');
     else if (name === 'quit') job = call('quit');
     else if (name === 'demo' || name === 'demo-off') {
