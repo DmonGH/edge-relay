@@ -5,6 +5,8 @@
 #include <string.h>
 
 #include "app/pod_glue.h"
+#include "pod/home/ph.h"
+#include "pod/pod_pet.h"
 #include "pro_canvas.h"
 #include "theme.h"
 
@@ -100,13 +102,41 @@ int EXPORT(pw_touch)(int down, int x, int y, uint32_t now)
 }
 void EXPORT(pw_touch_cancel)(void) { pod_ui_touch_cancel(&U); force = true; }
 
+// Voice, driven by the page: 1 shows the listening scene, 2 the sending scene, 0 goes back to the room.
+unsigned pod_listen_level = HT_PET_SCENE_LEVELS - 1;
+void EXPORT(pw_talk)(int mode, uint32_t now)
+{
+    if (!mode) pod_ui_talk_over(&U);
+    else {
+        if (!pod_ui_talking(&U)) pod_nav_act(&U.nav, &U.model, POD_A_TALK, 0, now);
+        if (mode == 2 && pod_ui_talking(&U) && !U.nav.sending) pod_nav_act(&U.nav, &U.model, POD_A_TALK, 0, now);
+    }
+    force = true;
+}
+// How loud the voice is, 0 (quiet) to 4: the listening scene's level.
+void EXPORT(pw_level)(int level) { pod_listen_level = level < 0 ? 0 : level >= HT_PET_SCENE_LEVELS ? HT_PET_SCENE_LEVELS - 1 : (unsigned)level; }
+
+// One of the character's scenes (pod_scene_t) played alone in the room, or -1 for the screen's own choice.
+// Home uses it to stay awake for a while: the device only ever shows a resting agent asleep.
+static int play = -1;
+static uint32_t play_started;
+void EXPORT(pw_play)(int scene, uint32_t now) { play = scene; play_started = now; force = true; }
+static void render_play(uint32_t now)
+{
+    enum { CX = 360, FOOT = 506, SIDE = 260 };   // where the voice screen stands the character
+    S.background = ht_rgb(PH_ROOM_BG);
+    ph_room_floor(&S, CX, FOOT, 420);
+    const int h = pod_pet_ink_h("claude", (pod_scene_t)play, SIDE, 16);
+    if (h) pod_pet_draw(&S, CX - SIDE / 2, FOOT - h / 2 - SIDE / 2, SIDE, "claude", (pod_scene_t)play, now, play_started, 16);
+}
+
 // The agent whose room is on screen ("" on Home and the Inbox), copied to args[0]. Returns its state (pod_state_t) or -1.
 int EXPORT(pw_open_agent)(void)
 {
     args[0][0] = 0;
     if (!U.nav.depth) return -1;
     const pod_frame_t *t = &U.nav.stack[U.nav.depth - 1];
-    if ((t->view != POD_V_AGENT && t->view != POD_V_RECAP) || !t->agent[0]) return -1;
+    if ((t->view != POD_V_AGENT && t->view != POD_V_RECAP && t->view != POD_V_TALK) || !t->agent[0]) return -1;
     pod_copy_str(args[0], ARG_BYTES, t->agent);
     const pod_agent_t *a = pod_model_find(&U.model, t->agent);
     return a ? (int)pod_model_eff(&U.model, a) : -1;
@@ -129,7 +159,8 @@ int EXPORT(pw_frame)(uint32_t now, int always)
     if (!tick && !changed && !force && !always) return 0;
     force = false;
     ht_scene_clear(&S, ht_rgb(HT_THEME_CANVAS));
-    pod_ui_render(&U, &S, now);
+    if (play >= 0 && !pod_ui_talking(&U)) render_play(now);
+    else pod_ui_render(&U, &S, now);
     ht_rect_t all = {0, 0, W, H};
     ht_raster(&S, all, px565);
     for (int i = 0; i < W * H; i++) {

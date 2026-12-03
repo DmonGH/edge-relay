@@ -444,6 +444,14 @@
     $('chatText').focus();
   }
 
+  /** Home: the far right edge, or a swipe. Opens the conversation in hand, or a new one. */
+  function openChat() {
+    if (view) return;
+    V().cancel();
+    const last = [...convos.values()].pop();
+    show(last ? { kind: 'agent', convo: last } : { kind: 'new' });
+  }
+
   /** A tap on a session: its conversation if the app runs it, else what is known about it. */
   function open(sessionId) {
     const c = convoBySession(sessionId);
@@ -630,6 +638,14 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && view) close();
     });
+    // Home: the far right edge of the screen is the way into the conversation.
+    const edge = document.createElement('button');
+    edge.type = 'button';
+    edge.className = 'home-edge';
+    edge.setAttribute('aria-label', 'Open the conversation');
+    edge.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7" /></svg>';
+    edge.addEventListener('click', openChat);
+    $('pod').appendChild(edge);
   }
 
   window.RelayChat = {
@@ -637,6 +653,7 @@
     onAgent,
     open,
     talk,
+    openChat,
     close,
     decorateHome,
     refresh: () => view && schedule(),
