@@ -28,12 +28,20 @@
       <div class="chat-head">
         <button type="button" class="chat-title" id="chatTitle"></button>
         <div class="chat-state" id="chatState"></div>
+        <button type="button" class="chat-btn" id="chatMap" hidden="hidden">Project</button>
         <button type="button" class="chat-btn is-stop" id="chatStop" hidden="hidden">Stop</button>
         <button type="button" class="chat-btn" id="chatEnd" hidden="hidden">End</button>
         <button type="button" class="reader-close" id="chatClose">Back</button>
       </div>
       <div class="chat-menu" id="chatMenu" hidden="hidden"></div>
       <div class="chat-log" id="chatLog"></div>
+      <div class="insight" id="insight" hidden="hidden">
+        <div class="insight-facts" id="insightFacts"></div>
+        <div class="insight-map">
+          <canvas id="insightCanvas"></canvas>
+          <div class="insight-pick" id="insightPick" hidden="hidden"><span id="insightPickText"></span><button type="button" class="chat-btn" id="insightAsk">Ask Claude about it</button></div>
+        </div>
+      </div>
       <div class="chat-ask" id="chatAsk" hidden="hidden">
         <div class="chat-ask-text" id="chatAskText"></div>
         <button type="button" class="ask-btn ask-allow" data-act="allow">Allow</button>
@@ -70,6 +78,7 @@
   <script src="scripts/demo.js"></script>
   <script src="scripts/link.js"></script>
   <script src="scripts/app.js"></script>
+  <script src="scripts/insight.js"></script>
   <script src="scripts/chat.js"></script>
   <script src="scripts/pod.js"></script>
 </body>

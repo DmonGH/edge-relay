@@ -38,6 +38,7 @@ fn main() {
             "send" => res(agents.send(&text("id"), &text("text")).map(|_| String::new())),
             "interrupt" => res(agents.interrupt(&text("id")).map(|_| String::new())),
             "stop" => { agents.stop(&text("id")); json!(null) }
+            "scan" => edge_relay_core::insight::scan(Path::new(&text("folder"))).unwrap_or_else(|e| json!({ "error": e })),
             "decide" => json!(bridge.decide(&text("hold"), &text("decision"))),
             _ => json!("unknown"),
         };

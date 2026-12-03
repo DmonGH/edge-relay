@@ -9,7 +9,7 @@ use edge_relay_core::{
     agent::{self, Agents},
     bridge::{self, Bridge},
     config::{self, Config},
-    hooks, lan_address, machine_name, Sink,
+    hooks, insight, lan_address, machine_name, Sink,
 };
 use serde_json::{json, Value};
 use std::{
@@ -214,6 +214,12 @@ fn set_project(shared: State<Shared>, folder: String) -> Result<(), String> {
     remember_project(&shared, &folder)
 }
 
+/// Read a project folder for the project view: size, languages, which files lean on which, recent changes.
+#[tauri::command]
+async fn project_scan(folder: String) -> Result<Value, String> {
+    insight::scan(&PathBuf::from(folder))
+}
+
 /// Open Windows voice typing (the Win+H shortcut) for the text box that has the cursor.
 #[tauri::command]
 fn dictate() -> bool {
@@ -323,7 +329,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             ready, decide, status, set_hooks, set_autostart, set_lan, next_screen, quit, agent_start, agent_send, agent_interrupt, agent_stop,
-            pick_folder, set_project, dictate
+            pick_folder, set_project, dictate, project_scan
         ])
         .setup(setup)
         .build(tauri::generate_context!())

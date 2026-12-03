@@ -27,6 +27,7 @@ On the screen:
 - **Home** is the resting character with **Tap to talk to Claude**. Tap it, say or type what you want, and send. The app starts Claude Code itself in the project folder shown above the character (tap the folder to change it). No terminal is needed. Claude Code has to be installed and signed in on the computer.
 - **Tap to talk** opens Windows voice typing (the same as pressing Win+H) in the message box. Your words appear there, and **Send** sends them.
 - **A conversation** shows the whole reply as it is written, every command and file Claude touches (tap a row for its output), and **Allow** / **Deny** when it asks for permission. **Stop** halts a reply, **End** closes the conversation, **Back** returns to all sessions.
+- **Project** (in a conversation) shows what the project is made of: its size, languages, branch and recent changes, and a map of which files use which. The map reads imports in JavaScript, TypeScript, Python, Rust, C, CSS and HTML. Tap a file to see its links, then **Ask Claude about it**.
 - Sessions you start in a terminal still appear beside the others. Tap one to read its last reply; they are answered in their terminal.
 - With more sessions than fit, swipe sideways.
 

@@ -192,6 +192,7 @@
   let drawn = null; // the conversation whose items are in the log
   let drawnCount = 0;
   let queued = false;
+  let mapOn = false; // the project view is showing in place of the conversation
 
   function schedule() {
     if (queued) return;
@@ -318,6 +319,13 @@
     panel.dataset.state = working ? 'working' : 'still';
     $('chatStop').hidden = !(view.kind === 'agent' && working);
     $('chatEnd').hidden = !canEnd;
+    const folder = view.kind === 'new' ? project : view.kind === 'agent' ? view.convo.folder : '';
+    $('chatMap').hidden = !folder;
+    $('chatMap').classList.toggle('is-on', mapOn);
+    $('chatMap').textContent = mapOn ? 'Conversation' : 'Project';
+    $('insight').hidden = !mapOn;
+    log.hidden = mapOn;
+    if (mapOn && folder) window.RelayInsight.show(folder);
     $('chatForm').hidden = !canType;
 
     const a = session && session.approval && !session.approval.inTerminal ? session.approval : null;
@@ -340,6 +348,7 @@
 
   function show(next) {
     view = next;
+    mapOn = false;
     $('chat').hidden = false;
     $('chatMenu').hidden = true;
     drawn = null;
@@ -433,6 +442,7 @@
     const box = $('chatText');
     const text = box.value.trim();
     if (!text || !view || view.kind === 'session') return;
+    mapOn = false;
     if (view.kind === 'new' && !project) return void chooseFolder(false);
     let c = view.kind === 'agent' ? view.convo : null;
     box.value = '';
@@ -508,6 +518,18 @@
         e.preventDefault();
         submit();
       }
+    });
+    $('chatMap').addEventListener('click', () => {
+      mapOn = !mapOn;
+      draw();
+    });
+    window.RelayInsight.onAsk((file) => {
+      mapOn = false;
+      const box = $('chatText');
+      box.value = 'Explain what `' + file + '` does and how it fits into the rest of the project.';
+      draw();
+      grow();
+      box.focus();
     });
     $('chatStop').addEventListener('click', () => {
       if (!view || view.kind !== 'agent') return;
