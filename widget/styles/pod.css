@@ -333,3 +333,10 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .pod[data-voice^="home"]:not(.is-open) .tile:not(.is-home) { flex-basis: 0; opacity: 0; pointer-events: none; }
 .pod[data-voice^="home"]:not(.is-open) .tile.is-home { flex-basis: 100%; }
 .pod[data-voice^="home"]:not(.is-open) .track { overflow: hidden; }
+
+/* Home asleep: the breathing character is drawn over the engine's own face, which waits underneath for a tap. */
+.tile-face { isolation: isolate; }
+.tile .sleep { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .5s var(--ease); }
+.tile.is-asleep .sleep { opacity: 1; }
+.tile.is-asleep canvas:not(.sleep) { opacity: 0; }
+.tile canvas:not(.sleep) { transition: opacity .18s ease, transform .5s var(--ease); }

@@ -103,6 +103,11 @@
     canvas.setAttribute('aria-label', s.title || s.project || 'Session');
     if (s.id === HOME) {
       el.classList.add('is-home');
+      // Home sleeps on a canvas of its own, drawn on every display frame (see sleep.js).
+      tile.sleepCanvas = document.createElement('canvas');
+      tile.sleepCanvas.className = 'sleep';
+      tile.sleepCanvas.width = tile.sleepCanvas.height = SIZE * 2;
+      canvas.after(tile.sleepCanvas);
       window.RelayChat.decorateHome(el.querySelector('.tile-face'));
     }
     tile.next = el.querySelector('.next');
@@ -130,6 +135,12 @@
       tile.cur = makeCanvas();
       tile.prev = makeCanvas();
       tile.wasm = wasm;
+      if (tile.sleepCanvas && window.RelaySleep) {
+        tile.sleeper = window.RelaySleep.make(wasm);
+        const g = tile.sleepCanvas.getContext('2d');
+        g.scale(2, 2);
+        tile.sleepCtx = g;
+      }
       feed();
     });
     return tile;
@@ -655,6 +666,15 @@
           tile.playing = scene;
           wasm.pw_play(scene, t);
         }
+      }
+      // Home asleep: its own drawing, on every frame, until someone talks to it.
+      if (tile.sleeper) {
+        const asleep = !/^home:(?!note)/.test(root.dataset.voice || '') && !tile.talking;
+        if (asleep !== tile.asleep) {
+          tile.asleep = asleep;
+          tile.el.classList.toggle('is-asleep', asleep);
+        }
+        if (asleep) tile.sleeper.draw(tile.sleepCtx, t);
       }
       // A send scene on a session's face ends by itself.
       if (tile.sendUntil && t >= tile.sendUntil) {
