@@ -403,12 +403,26 @@
     }, 300);
   }
 
+  let talkAt = 0;
+
   /** Home: a tap on the character. Listens, then sends what was said as a new conversation. */
   function talk() {
+    const now = performance.now();
+    // A touch screen can report one tap twice. The second report must not stop what the first started.
+    if (now - talkAt < 700) return;
+    talkAt = now;
     if (V().active()) return V().stop();
     if (!project) {
-      show({ kind: 'new' });
-      return chooseFolder(false);
+      // Claude needs a folder to work in. Stay here, ask for it, then listen.
+      V().say('First choose the folder Claude should work in.', 8000);
+      return call('pick_folder')
+        .then((folder) => {
+          if (!folder) return V().say('No folder chosen. Tap me to try again.', 3000);
+          setProject(folder, [folder, ...recent.filter((p) => p !== folder)].slice(0, 8));
+          talkAt = 0;
+          talk();
+        })
+        .catch((e) => V().say(String((e && e.message) || e), 8000));
     }
     V().start({
       mode: 'home',
@@ -417,18 +431,14 @@
         $('chatText').value = text;
         submit();
       },
-      // No voice (no microphone, say): open the conversation to type instead, and say why.
-      onFail: (detail) => {
-        show({ kind: 'new' });
-        $('chatText').focus();
-        if (detail) $('chatState').textContent = detail;
-      },
+      // No voice (no microphone, say): stay on the home face and say why. "Type" is right there.
+      onFail: (detail) => V().say((detail || 'Voice could not start.') + ' You can still tap Type.', 12000),
     });
   }
 
   /** Home: the keyboard way in. */
   function type() {
-    if (V().active()) V().cancel();
+    V().cancel(); // stops listening, and clears a note
     show({ kind: 'new' });
     if (!project) return chooseFolder(false);
     $('chatText').focus();

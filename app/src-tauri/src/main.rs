@@ -219,10 +219,19 @@ fn agent_stop(shared: State<Shared>, id: String) {
     shared.agents.stop(&id);
 }
 
+/// The folder dialog, tied to the app's window so it opens on the same screen and on top of it.
+fn pick_folder_dialog(app: &AppHandle) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    let dialog = app.dialog().file().set_title("Choose a project folder");
+    match app.get_webview_window("main") {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
+    }
+}
+
 /// Let the person choose a project folder. Returns it, or nothing if they backed out.
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
-    let Some(picked) = app.dialog().file().set_title("Choose a project folder").blocking_pick_folder() else { return Ok(None) };
+    let Some(picked) = pick_folder_dialog(&app).blocking_pick_folder() else { return Ok(None) };
     let folder = picked.into_path().map_err(|e| e.to_string())?.display().to_string();
     remember_project(&app.state::<Shared>(), &folder)?;
     Ok(Some(folder))
@@ -242,10 +251,23 @@ async fn project_scan(folder: String) -> Result<Value, String> {
     insight::scan(&PathBuf::from(folder))
 }
 
+/// Add a line to `~/.edge-relay/log.txt`. The file is started afresh once it grows large.
+fn log_line(text: &str) {
+    use std::io::Write;
+    let file = edge_relay_core::home_dir().join(".edge-relay").join("log.txt");
+    if std::fs::metadata(&file).map(|m| m.len() > 200_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&file);
+    }
+    let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+        let _ = writeln!(f, "{when} {text}");
+    }
+}
+
 /// Start listening on the microphone. What is heard comes back as `voice` messages to the window.
 #[tauri::command]
 fn voice_start(shared: State<Shared>) -> Result<(), String> {
-    let audio = shared.voice.begin()?;
+    let audio = shared.voice.begin().inspect_err(|e| log_line(&format!("voice: {e}")))?;
     if let Err(detail) = mic::open(audio) {
         shared.voice.fail(&detail);
     }
@@ -445,7 +467,17 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     // Voice runs on this computer, from a speech model installed with the app.
-    let speech = Arc::new(Voice::new(sink.clone()));
+    // Voice problems are also written to a file, so there is something to look at afterwards.
+    let voice_sink: edge_relay_core::Sink = {
+        let sink = sink.clone();
+        Arc::new(move |m: Value| {
+            if m["state"] == "error" {
+                log_line(&format!("voice: {}", m["detail"].as_str().unwrap_or("stopped")));
+            }
+            sink(m);
+        })
+    };
+    let speech = Arc::new(Voice::new(voice_sink));
     let mut model_folders = Vec::new();
     if let Ok(dir) = app.path().resource_dir() {
         model_folders.push(dir.join("models"));

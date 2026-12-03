@@ -151,14 +151,14 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .home-ui > * { pointer-events: auto; }
 /* Home: the character is the button. It is drawn larger than on a session's face, and a tap on it listens. */
 .tile.is-home .tile-face { overflow: hidden; }
-.tile.is-home canvas { transform: scale(1.25); transform-origin: 50% 74%; transition: transform .5s var(--ease); }
-.pod[data-voice^="home"] .tile.is-home canvas { transform: scale(calc(1.3 + var(--voice, 0) * .06)); transition: none; }
+.tile.is-home canvas { transform: translateY(-9%) scale(1.25); transform-origin: 50% 74%; transition: transform .5s var(--ease); }
+.pod[data-voice^="home"] .tile.is-home canvas { transform: translateY(-9%) scale(calc(1.3 + var(--voice, 0) * .06)); transition: none; }
 /* While listening the sleeping bubble above the character is covered: it is awake now. */
-.home-mask { position: absolute; left: 0; right: 0; top: 0; height: 43%; background: linear-gradient(var(--bg) 92%, transparent); opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+.home-mask { position: absolute; left: 0; right: 0; top: 0; height: 33%; background: linear-gradient(var(--bg) 92%, transparent); opacity: 0; pointer-events: none; transition: opacity .25s ease; }
 .pod[data-voice^="home"] .home-mask { opacity: 1; }
-.home-hint { position: absolute; left: 0; right: 0; bottom: 11.2%; margin: 0; text-align: center; font-size: calc(var(--u) * 3.6); font-weight: 600; color: var(--dim); pointer-events: none; animation: hint 4s ease-in-out infinite; }
+.home-hint { position: absolute; left: 0; right: 0; bottom: 15.5%; margin: 0; text-align: center; font-size: calc(var(--u) * 3.6); font-weight: 600; color: var(--dim); pointer-events: none; animation: hint 4s ease-in-out infinite; }
 @keyframes hint { 50% { opacity: .55; } }
-.home-row { position: absolute; left: 0; right: 0; bottom: 3%; display: flex; justify-content: center; gap: calc(var(--u) * 1.6); pointer-events: none; }
+.home-row { position: absolute; left: 0; right: 0; bottom: 5%; display: flex; justify-content: center; gap: calc(var(--u) * 1.6); pointer-events: none; }
 .home-row > * { pointer-events: auto; }
 .home-type { height: calc(var(--u) * 7); padding: 0 calc(var(--u) * 3.2); display: flex; align-items: center; gap: calc(var(--u) * 1.4); border-radius: 99px; font-size: calc(var(--u) * 2.7); font-weight: 600; color: var(--dim); background: rgba(244, 236, 228, .06); border: 1px solid var(--line); transition: transform .18s var(--ease), color .2s; }
 .home-type svg { width: calc(var(--u) * 3.6); height: calc(var(--u) * 3.6); }
@@ -170,10 +170,16 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .voice { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
 .voice[hidden] { display: none; }
 .voice canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.voice-cap { position: absolute; left: 7%; right: 7%; bottom: 10.5%; margin: 0; text-align: center; white-space: nowrap; overflow: hidden; font-size: calc(var(--u) * 4.2); font-weight: 600; letter-spacing: -.01em; color: #f0a184; text-shadow: 0 0 calc(var(--u) * 3) #14110f, 0 0 calc(var(--u) * 1.5) #14110f; }
+.voice-cap { position: absolute; left: 7%; right: 7%; bottom: 15%; margin: 0; text-align: center; white-space: nowrap; overflow: hidden; font-size: calc(var(--u) * 4.2); font-weight: 600; letter-spacing: -.01em; color: #f0a184; text-shadow: 0 0 calc(var(--u) * 3) #14110f, 0 0 calc(var(--u) * 1.5) #14110f; }
 .voice-cap[data-kind="words"] { color: var(--ink); font-weight: 500; }
-.voice-cap[data-kind="note"] { color: var(--dim); }
-.voice-cancel { position: absolute; left: 50%; bottom: 2.6%; transform: translateX(-50%); pointer-events: auto; height: calc(var(--u) * 6.4); padding: 0 calc(var(--u) * 3.4); border-radius: 99px; font-size: calc(var(--u) * 2.6); font-weight: 600; color: var(--dim); background: rgba(20, 17, 15, .7); border: 1px solid var(--line); }
+.voice-cap[data-kind="note"] { color: var(--ink); white-space: normal; font-size: calc(var(--u) * 3.1); font-weight: 500; }
+/* A note leaves the buttons in reach: only the hint makes room for it. */
+.pod[data-voice="home:note"] .home-ui, .pod[data-voice="home:note"] .gear { opacity: 1; pointer-events: auto; }
+.pod[data-voice="home:note"] .home-ui { pointer-events: none; }
+.pod[data-voice="home:note"] .home-hint { visibility: hidden; }
+.pod[data-voice="home:note"] .home-mask { opacity: 0; }
+.pod[data-voice="home:note"] .tile.is-home canvas { transform: translateY(-9%) scale(1.25); transition: transform .5s var(--ease); }
+.voice-cancel { position: absolute; left: 50%; bottom: 4.6%; transform: translateX(-50%); pointer-events: auto; height: calc(var(--u) * 6.4); padding: 0 calc(var(--u) * 3.4); border-radius: 99px; font-size: calc(var(--u) * 2.6); font-weight: 600; color: var(--dim); background: rgba(20, 17, 15, .7); border: 1px solid var(--line); }
 .pod[data-voice="home:note"] .voice-cancel { display: none; }
 .chat-mic.is-live { background: #f0a184; transform: scale(calc(1 + var(--voice, 0) * .1)); box-shadow: 0 0 0 calc(var(--u) * (.8 + var(--voice, 0) * 4.5)) rgba(217, 119, 87, .32), 0 0 calc(var(--u) * 6) rgba(217, 119, 87, .5); transition: none; }
 @media (prefers-reduced-motion: reduce) { .home-hint { animation: none; } }

@@ -283,6 +283,9 @@ fn say(sink: &Sink, state: &str, extra: serde_json::Value) {
 /// Reports through the sink as `{"type":"voice","state":...}`: `listening`, `level` (with `level`
 /// 0 to 1, about thirty times a second), `partial` (with `text`, a running guess), `transcribing`,
 /// then exactly one of `done` (with `text`), `empty`, `cancelled` or `error` (with `detail`).
+/// How long a microphone may send nothing at all before listening gives up.
+const NO_SOUND: Duration = Duration::from_secs(4);
+
 pub fn listen(audio: Receiver<Vec<f32>>, control: Receiver<Control>, rec: Arc<dyn Recognizer>, sink: Sink) {
     say(&sink, "listening", json!({}));
     let mut all: Vec<f32> = Vec::new();
@@ -292,6 +295,8 @@ pub fn listen(audio: Receiver<Vec<f32>>, control: Receiver<Control>, rec: Arc<dy
     let guessing = Arc::new(AtomicBool::new(false));
     let over = Arc::new(AtomicBool::new(false));
     let mut guessed_at = 0usize;
+    let mut last_sound = Instant::now();
+    let mut peak = 0f32;
 
     let verdict = loop {
         match control.try_recv() {
@@ -308,7 +313,14 @@ pub fn listen(audio: Receiver<Vec<f32>>, control: Receiver<Control>, rec: Arc<dy
         }
         let chunk = match audio.recv_timeout(Duration::from_millis(20)) {
             Ok(c) => c,
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                // A microphone that opened but sends nothing would otherwise listen for ever.
+                if last_sound.elapsed() >= NO_SOUND {
+                    over.store(true, Ordering::SeqCst);
+                    return say(&sink, "error", json!({ "detail": "The microphone is not sending any sound. Check that it is plugged in and chosen as the input in Windows sound settings." }));
+                }
+                continue;
+            }
             Err(RecvTimeoutError::Disconnected) => {
                 if ear.heard {
                     break Verdict::Finished;
@@ -317,8 +329,15 @@ pub fn listen(audio: Receiver<Vec<f32>>, control: Receiver<Control>, rec: Arc<dy
                 return say(&sink, "error", json!({ "detail": "The microphone stopped." }));
             }
         };
+        last_sound = Instant::now();
+        peak = chunk.iter().fold(peak, |m, s| m.max(s.abs()));
         all.extend_from_slice(&chunk);
         recent.extend_from_slice(&chunk);
+        // Perfect silence is what Windows hands an app it does not let near the microphone.
+        if peak == 0.0 && all.len() >= RATE * 2 {
+            over.store(true, Ordering::SeqCst);
+            return say(&sink, "error", json!({ "detail": "Windows is sending silence instead of the microphone. Turn on Settings, Privacy and security, Microphone, Let desktop apps access your microphone, and check the microphone is not muted." }));
+        }
         if last_level.elapsed() >= Duration::from_millis(33) {
             say(&sink, "level", json!({ "level": loudness(&recent), "heard": ear.heard }));
             recent.clear();
@@ -609,6 +628,36 @@ mod tests {
         drop(tx);
         wait_for_end(&seen);
         assert_eq!(states(&seen), ["listening", "transcribing", "done"]);
+    }
+
+    #[test]
+    fn a_microphone_that_sends_only_silence_is_reported() {
+        let (sink, seen) = collect();
+        let v = Voice::new(sink);
+        v.set_recognizer(Arc::new(Fixed("hello")));
+        let tx = v.begin().unwrap();
+        for _ in 0..22 {
+            tx.send(vec![0.0; RATE / 10]).unwrap();
+        }
+        wait_for_end(&seen);
+        assert_eq!(states(&seen).last().unwrap(), "error");
+        assert!(seen.lock().unwrap().last().unwrap()["detail"].as_str().unwrap().contains("silence"));
+        assert!(!v.listening());
+    }
+
+    #[test]
+    fn a_microphone_that_sends_nothing_is_reported() {
+        let (sink, seen) = collect();
+        let v = Voice::new(sink);
+        v.set_recognizer(Arc::new(Fixed("hello")));
+        let _tx = v.begin().unwrap();
+        let since = Instant::now();
+        while states(&seen).last().map(String::as_str) != Some("error") && since.elapsed() < Duration::from_secs(8) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(states(&seen), ["listening", "error"]);
+        assert!(since.elapsed() >= Duration::from_secs(3));
+        assert!(!v.listening());
     }
 
     #[test]

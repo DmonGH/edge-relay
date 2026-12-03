@@ -66,6 +66,10 @@
   }
 
   function cancel() {
+    if (phase === 'note') {
+      clearTimeout(noteTimer);
+      return end();
+    }
     if (!active()) return;
     call('voice_cancel').catch(() => {});
     end();
@@ -80,10 +84,19 @@
   /** A note on the home face that goes away by itself. */
   function note(text) {
     if (!job || job.mode !== 'home') return end();
+    phase = 'idle'; // the session is over: the note takes its place
+    say(text, 2600);
+  }
+
+  /** Say something under the character on the home face, whether or not anything was listening. */
+  function say(text, ms) {
+    if (active()) return;
+    clearTimeout(noteTimer);
+    job = { mode: 'home' };
     caption(text, 'note');
     target = 0;
     setPhase('note');
-    noteTimer = setTimeout(end, 2600);
+    noteTimer = setTimeout(end, ms || 2600);
   }
 
   function onEvent(m) {
@@ -148,7 +161,7 @@
     // Rise quickly, fall gently: reads as lively without flicker.
     level += (goal - level) * Math.min(1, dt * (goal > level ? 18 : 6));
     energy += (level - energy) * Math.min(1, dt * 3);
-    const want = phase === 'idle' ? 0 : 1;
+    const want = phase === 'idle' || phase === 'note' ? 0 : 1; // a note is words only
     shown += (want - shown) * Math.min(1, dt * 7);
 
     const home = job ? job.mode === 'home' : !$('voice').hidden;
@@ -181,7 +194,7 @@
     const g = canvas.getContext('2d');
     g.clearRect(0, 0, W, H);
     const cx = W / 2;
-    const cy = H * 0.6;
+    const cy = H * 0.52;
     const hole = Math.min(H * 0.39, W * 0.2); // the character's space: ribbons start outside it
     const reading = phase === 'reading';
     const idle = 0.07 + 0.03 * Math.sin(t * 1.6); // a slow breath while waiting for a voice
@@ -272,5 +285,5 @@
     });
   }
 
-  window.RelayVoice = { attach, start, stop, cancel, onEvent, active, phase: () => phase };
+  window.RelayVoice = { attach, start, stop, cancel, say, onEvent, active, phase: () => phase };
 })();
