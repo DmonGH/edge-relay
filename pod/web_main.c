@@ -150,6 +150,17 @@ void EXPORT(pw_follow)(uint32_t now) { U.touched = false; pod_ui_focus(&U, args[
 
 uint32_t EXPORT(pw_wake)(uint32_t now) { return pod_ui_wake_ms(&U, now); }
 
+static void to_pixels(void)
+{
+    ht_rect_t all = {0, 0, W, H};
+    ht_raster(&S, all, px565);
+    for (int i = 0; i < W * H; i++) {
+        unsigned v = px565[i];
+        unsigned r = (v >> 11) * 255 / 31, g = ((v >> 5) & 63) * 255 / 63, b = (v & 31) * 255 / 31;
+        rgba[i] = 0xff000000u | (b << 16) | (g << 8) | r;
+    }
+}
+
 // Draw if anything changed, or regardless when `always` is set (the page asks for every display frame while
 // something on the face is moving). Returns 1 when the pixel buffer was updated.
 int EXPORT(pw_frame)(uint32_t now, int always)
@@ -161,12 +172,19 @@ int EXPORT(pw_frame)(uint32_t now, int always)
     ht_scene_clear(&S, ht_rgb(HT_THEME_CANVAS));
     if (play >= 0 && !pod_ui_talking(&U)) render_play(now);
     else pod_ui_render(&U, &S, now);
-    ht_rect_t all = {0, 0, W, H};
-    ht_raster(&S, all, px565);
-    for (int i = 0; i < W * H; i++) {
-        unsigned v = px565[i];
-        unsigned r = (v >> 11) * 255 / 31, g = ((v >> 5) & 63) * 255 / 63, b = (v & 31) * 255 / 31;
-        rgba[i] = 0xff000000u | (b << 16) | (g << 8) | r;
-    }
+    to_pixels();
     return 1;
+}
+
+// One pose of a scene by itself on the room's colour, with no floor: the page builds its own, livelier
+// idle from the character's art (it cuts the character out by that colour). `clock` picks the pose.
+void EXPORT(pw_sprite)(int scene, uint32_t clock)
+{
+    enum { CX = 360, FOOT = 506, SIDE = 260 };
+    ht_scene_clear(&S, ht_rgb(PH_ROOM_BG));
+    S.background = ht_rgb(PH_ROOM_BG);
+    const int h = pod_pet_ink_h("claude", (pod_scene_t)scene, SIDE, 16);
+    if (h) pod_pet_draw(&S, CX - SIDE / 2, FOOT - h / 2 - SIDE / 2, SIDE, "claude", (pod_scene_t)scene, clock, 0, 16);
+    to_pixels();
+    force = true;
 }

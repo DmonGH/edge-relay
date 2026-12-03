@@ -103,6 +103,11 @@
     canvas.setAttribute('aria-label', s.title || s.project || 'Session');
     if (s.id === HOME) {
       el.classList.add('is-home');
+      // Home sleeps on a canvas of its own, drawn on every display frame (see sleep.js).
+      tile.sleepCanvas = document.createElement('canvas');
+      tile.sleepCanvas.className = 'sleep';
+      tile.sleepCanvas.width = tile.sleepCanvas.height = SIZE * 2;
+      canvas.after(tile.sleepCanvas);
       window.RelayChat.decorateHome(el.querySelector('.tile-face'));
     }
     tile.next = el.querySelector('.next');
@@ -130,6 +135,12 @@
       tile.cur = makeCanvas();
       tile.prev = makeCanvas();
       tile.wasm = wasm;
+      if (tile.sleepCanvas && window.RelaySleep) {
+        tile.sleeper = window.RelaySleep.make(wasm);
+        const g = tile.sleepCanvas.getContext('2d');
+        g.scale(2, 2);
+        tile.sleepCtx = g;
+      }
       feed();
     });
     return tile;
@@ -655,6 +666,25 @@
           tile.playing = scene;
           wasm.pw_play(scene, t);
         }
+      }
+      // Home asleep: its own drawing, on every frame. Talking to it wakes it: it springs up, and only then
+      // does the engine's listening scene take over. Left alone again, it settles back to sleep.
+      if (tile.sleeper) {
+        const S = window.RelaySleep;
+        const resting = !/^home:(?!note)/.test(root.dataset.voice || '') && !tile.talking;
+        if (resting !== tile.dozing) {
+          if (tile.dozing === undefined) tile.dozedAt = -S.DOZE_MS;
+          else if (resting) tile.dozedAt = t;
+          else tile.wokeAt = t;
+          tile.dozing = resting;
+        }
+        const awake = resting ? S.dozing(t - tile.dozedAt) : S.waking(t - tile.wokeAt);
+        const shown = resting || t - tile.wokeAt < S.WAKE_MS - 150; // the last of the spring fades into listening
+        if (shown !== tile.asleep) {
+          tile.asleep = shown;
+          tile.el.classList.toggle('is-asleep', shown);
+        }
+        if (resting || t - tile.wokeAt < S.WAKE_MS + 200) tile.sleeper.draw(tile.sleepCtx, t, awake);
       }
       // A send scene on a session's face ends by itself.
       if (tile.sendUntil && t >= tile.sendUntil) {
