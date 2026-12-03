@@ -155,6 +155,7 @@
       wasm.pw_follow(t);
     }
     showAsk();
+    showNote();
   }
 
   // ------------------------------------------------------- approval panel
@@ -194,18 +195,31 @@
   });
 
   // ------------------------------------------------------------------ link
+  // Their screen shows a start-up splash until it has agents, which reads as "stuck". Until there is a
+  // session to show, cover it with a plain message that says what is going on and what to do.
+  const NOTES = {
+    connecting: ['Connecting', 'Looking for the bridge on this computer.', false],
+    setup: ['Pair this screen', 'Start the bridge with <code>npm start</code>, then type the pairing code it prints into this widget\u2019s settings in iCUE. Dashes and capitals do not matter.', true],
+    offline: ['Bridge offline', 'Start it with <code>npm start</code> in the edge-relay folder. If this is the iCUE widget, also check the pairing code in its settings. This screen reconnects on its own.', true],
+    live: ['Connected. No sessions yet', 'Start Claude Code in any project and it appears here. If nothing shows up, run <code>npm run hooks:install</code> once, then start a new Claude Code session.', true],
+  };
+
+  function showNote() {
+    const count = latest.sessions.filter((s) => s.status !== 'ended').length;
+    const note = count ? null : NOTES[linkState];
+    root.classList.toggle('is-empty', !!note);
+    $('hint').hidden = !note;
+    if (!note || showNote.last === linkState) return;
+    showNote.last = linkState;
+    $('hintTitle').textContent = note[0];
+    $('hintText').innerHTML = note[1];
+    $('demoBtn').hidden = !note[2];
+  }
+
   function onLink(state) {
     linkState = state;
     root.dataset.link = state;
-    const hint = $('hint');
-    hint.hidden = !(state === 'offline' || state === 'setup');
-    if (state === 'setup') {
-      $('hintTitle').textContent = 'Pair this screen';
-      $('hintText').innerHTML = 'Start the bridge with <code>npx edge-relay</code>, then enter the pairing code it prints in this widget’s settings in iCUE.';
-    } else if (state === 'offline') {
-      $('hintTitle').textContent = 'Bridge offline';
-      $('hintText').innerHTML = 'Start the bridge on this computer with <code>npx edge-relay</code>. This screen reconnects on its own.';
-    }
+    showNote.last = '';
     feed();
   }
 

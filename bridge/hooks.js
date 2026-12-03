@@ -89,4 +89,15 @@ function uninstall(file = settingsPath()) {
   return file;
 }
 
-module.exports = { EVENTS, install, uninstall, merge, strip, settingsPath };
+/** Whether this computer's Claude Code settings already carry our hooks. */
+function installed(file = settingsPath()) {
+  try {
+    const hooksBlock = read(file).hooks || {};
+    return Object.values(hooksBlock).some((groups) => Array.isArray(groups) && groups.some(isOurs));
+  } catch {
+    return false;
+  }
+}
+
+module.exports = {
+  installed, EVENTS, install, uninstall, merge, strip, settingsPath };

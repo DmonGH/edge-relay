@@ -131,7 +131,23 @@ async function main() {
   } else {
     console.log('  Network       this computer only (start with --lan to let your other machines report here)');
   }
+  console.log(
+    hooks.installed()
+      ? '  Claude Code   hooks are installed on this computer. New sessions will appear on the screen.'
+      : '  Claude Code   hooks are NOT installed yet. Run "npm run hooks:install", then start a new Claude Code session.'
+  );
   console.log('');
+  // Say when sessions come and go, so it is easy to tell whether Claude Code is reaching the bridge.
+  const known = new Set();
+  bridge.state.on('change', () => {
+    const now = new Set(bridge.state.snapshot().sessions.map((s) => s.id));
+    for (const s of bridge.state.snapshot().sessions) {
+      if (!known.has(s.id)) console.log(`  + session  ${s.project}${s.machine ? ' on ' + s.machine : ''}`);
+    }
+    for (const id of known) if (!now.has(id)) console.log('  - session ended');
+    known.clear();
+    for (const id of now) known.add(id);
+  });
   const stop = () => bridge.close().then(() => process.exit(0));
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);

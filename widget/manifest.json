@@ -3,7 +3,7 @@
   "id": "com.dmongh.edgerelay",
   "name": "Edge Relay",
   "description": "Touch command deck for Claude Code. See every session, and allow or deny permission requests with a tap.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "preview_icon": "resources/icon.svg",
   "min_app_version": "5.54",
   "min_framework_version": "1.10.0",

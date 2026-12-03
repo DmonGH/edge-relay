@@ -76,3 +76,21 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   .ask-later { grid-column: auto; height: calc(var(--u) * 13); font-size: calc(var(--u) * 2.6); }
   .ask-more { display: none; }
 }
+
+/* ---- nothing to show yet: a plain message in the middle instead of the face ---- */
+.pod.is-empty #face { visibility: hidden; }
+.pod.is-empty { --bg: #14110f !important; }
+.hint, .hint[hidden] { animation: none; }
+.hint {
+  left: 50%; top: 50%; bottom: auto;
+  width: min(92vw, calc(var(--u) * 96));
+  transform: translate(-50%, -50%);
+  padding: 0; background: none;
+  align-items: center; text-align: center;
+  gap: calc(var(--u) * 2);
+}
+.hint-title { font-size: calc(var(--u) * 6); }
+.hint-text { font-size: calc(var(--u) * 3.3); }
+.hint .ask-later { width: auto; height: calc(var(--u) * 10); grid-column: auto; }
+.hint .ask-later[hidden] { display: none; }
+[data-link="live"] .hint-title::before { content: ""; display: inline-block; width: .42em; height: .42em; margin-right: .4em; border-radius: 50%; background: var(--go); vertical-align: middle; }
