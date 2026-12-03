@@ -3,7 +3,7 @@
 //
 // The art is one resting pose taken from the character player (pw_sprite). It is split into legs, body and
 // two arms by its own shape, its eyes are closed, and then: the chest fills and empties on a slow breath
-// (quick in, slower out, a pause), the legs give a little under it, the arms follow a moment late, and three
+// (quick in, slower out, a pause), the legs give a little under it, the arms ride on the body, and three
 // Z's leave on each breath out, drifting up and away.
 (function () {
   'use strict';
@@ -48,6 +48,11 @@
       const i = at(x, y);
       return data[i] !== bg[0] || data[i + 1] !== bg[1] || data[i + 2] !== bg[2];
     };
+    // The art has a faint outline almost the room's colour. It is not part of the character's shape.
+    const strong = (x, y) => {
+      const i = at(x, y);
+      return Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2]) > 20;
+    };
 
     // Where the character is.
     let x0 = SIZE;
@@ -65,10 +70,17 @@
     }
     if (x1 < 0) return null;
     // The body is the block under the top edge; the arms stick out either side of it.
-    let bx0 = x0;
-    while (bx0 < x1 && !ink(bx0, y0 + 6)) bx0++;
-    let bx1 = x1;
-    while (bx1 > bx0 && !ink(bx1, y0 + 6)) bx1--;
+    // Its corners are rounded, so take its widest row above the arms.
+    let bx0 = x1;
+    let bx1 = x0;
+    for (let y = y0 + 6; y <= y0 + 24; y++) {
+      let a = x0;
+      while (a < x1 && !strong(a, y)) a++;
+      let z = x1;
+      while (z > a && !strong(z, y)) z--;
+      bx0 = Math.min(bx0, a);
+      bx1 = Math.max(bx1, z);
+    }
     // The legs begin where the body stops being solid from side to side.
     const solid = (y) => {
       for (let x = bx0 + 4; x <= bx1 - 4; x++) if (!ink(x, y)) return false;
@@ -101,7 +113,12 @@
     const whole = document.createElement('canvas');
     whole.width = whole.height = SIZE;
     const wg = whole.getContext('2d');
-    for (let i = 0; i < data.length; i += 4) if (data[i] === bg[0] && data[i + 1] === bg[1] && data[i + 2] === bg[2]) data[i + 3] = 0;
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const inBody = x >= bx0 && x <= bx1 && y >= y0 && y <= by1;
+        if (!(inBody ? ink(x, y) : strong(x, y))) data[at(x, y) + 3] = 0;
+      }
+    }
     const image = new ImageData(data, SIZE, SIZE);
     for (const e of eyes) {
       const skin = at(e.x0 - 9, (e.y0 + e.y1) >> 1);
@@ -119,6 +136,33 @@
           data[i + 1] = c[1];
           data[i + 2] = c[2];
         }
+      }
+    }
+    // The art's edges were softened against the room's colour. Turn that into real see-through edges, so
+    // the character sits cleanly on its shadow and on itself where the parts overlap.
+    const flat = data.slice();
+    const clear = (x, y) => x < 0 || y < 0 || x >= SIZE || y >= SIZE || flat[at(x, y) + 3] === 0;
+    for (let y = y0 - 1; y <= y1 + 1; y++) {
+      for (let x = x0 - 1; x <= x1 + 1; x++) {
+        const i = at(x, y);
+        if (!flat[i + 3]) continue;
+        if (!(clear(x - 1, y) || clear(x + 1, y) || clear(x, y - 1) || clear(x, y + 1) || clear(x - 2, y) || clear(x + 2, y) || clear(x, y - 2) || clear(x, y + 2))) continue;
+        // The true colour here is the brightest one nearby, inside the character.
+        let best = i;
+        for (let dy = -3; dy <= 3; dy++) {
+          for (let dx = -3; dx <= 3; dx++) {
+            if (clear(x + dx, y + dy)) continue;
+            const j = at(x + dx, y + dy);
+            if (flat[j] > flat[best]) best = j;
+          }
+        }
+        const span = flat[best] - bg[0];
+        const a = span > 40 ? Math.max(0, Math.min(1, (flat[i] - bg[0]) / span)) : 1;
+        if (a > 0.9) continue;
+        data[i] = flat[best];
+        data[i + 1] = flat[best + 1];
+        data[i + 2] = flat[best + 2];
+        data[i + 3] = a < 0.08 ? 0 : Math.round(a * 255);
       }
     }
     wg.putImageData(image, 0, 0);
@@ -146,7 +190,6 @@
       g.imageSmoothingQuality = 'high';
       const phase = (t % BREATH_MS) / BREATH_MS;
       const b = breath(phase);
-      const late = breath((((t - 260) % BREATH_MS) + BREATH_MS) % BREATH_MS / BREATH_MS); // the arms follow the chest
 
       // Asleep it sits low on its legs; a breath lifts it a little and fills it out.
       const sink = legH * 0.42;
@@ -167,9 +210,10 @@
       g.fill();
 
       part(g, parts.legs, bx0, bodyBottom - 1, 1, (foot - bodyBottom + 1) / legH);
-      const armDrop = parts.body.h * 0.16 + 6 * (b - late);
-      part(g, parts.armL, left - parts.armL.w + 1, top + armDrop, 1, 1);
-      part(g, parts.armR, left + bw - 1, top + armDrop, 1, 1);
+      // The arms hang a little lower in sleep, and ride on the body: one motion, not two.
+      const armDrop = parts.body.h * 0.14;
+      part(g, parts.armL, left - parts.armL.w + 1, top + armDrop * sy, 1, sy);
+      part(g, parts.armR, left + bw - 1, top + armDrop * sy, 1, sy);
       part(g, parts.body, left, top, sx, sy);
 
       // A Z for each breath out, and the two before it still on their way up.
