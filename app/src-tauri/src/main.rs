@@ -6,21 +6,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use edge_relay_core::{
+    agent::{self, Agents},
     bridge::{self, Bridge},
     config::{self, Config},
-    hooks, lan_address, machine_name,
+    hooks, lan_address, machine_name, Sink,
 };
 use serde_json::{json, Value};
 use std::{
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, Monitor, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 
 struct Shared {
     config: Mutex<Config>,
     bridge: Option<Arc<Bridge>>,
+    agents: Arc<Agents>,
     bridge_error: Option<String>,
     machine: String,
     notice: Mutex<Option<String>>,
@@ -104,6 +108,9 @@ fn status(app: AppHandle, shared: State<Shared>) -> Value {
         "lan": cfg.flag("lan"),
         "address": lan_address(),
         "code": cfg.pretty_token(),
+        "claudeFound": shared.agents.has_launcher(),
+        "project": cfg.text("project"),
+        "projects": cfg.list("projects"),
     })
 }
 
@@ -151,11 +158,93 @@ fn next_screen(window: WebviewWindow, shared: State<Shared>) -> Result<(), Strin
     Ok(())
 }
 
+// ------------------------------------------------- conversations and folders
+
+fn remember_project(shared: &Shared, folder: &str) -> Result<(), String> {
+    let mut cfg = shared.config.lock().unwrap();
+    let mut recent = cfg.list("projects");
+    recent.retain(|p| p != folder);
+    recent.insert(0, folder.to_owned());
+    recent.truncate(8);
+    cfg.set_list("projects", &recent).and_then(|_| cfg.set_text("project", folder)).map_err(|e| e.to_string())
+}
+
+/// Start Claude Code in a project folder, with no terminal. Returns the id the page uses for it.
+#[tauri::command]
+fn agent_start(shared: State<Shared>, folder: String, resume: Option<String>) -> Result<String, String> {
+    if !shared.agents.has_launcher() {
+        // Claude Code may have been installed since the app opened.
+        let configured = shared.config.lock().unwrap().text("claudePath");
+        shared.agents.set_launcher(agent::find_claude(configured.as_deref()));
+    }
+    let id = shared.agents.start(&PathBuf::from(&folder), resume.as_deref())?;
+    remember_project(&shared, &folder)?;
+    Ok(id)
+}
+
+#[tauri::command]
+fn agent_send(shared: State<Shared>, id: String, text: String) -> Result<(), String> {
+    shared.agents.send(&id, &text)
+}
+
+#[tauri::command]
+fn agent_interrupt(shared: State<Shared>, id: String) -> Result<(), String> {
+    shared.agents.interrupt(&id)
+}
+
+#[tauri::command]
+fn agent_stop(shared: State<Shared>, id: String) {
+    shared.agents.stop(&id);
+}
+
+/// Let the person choose a project folder. Returns it, or nothing if they backed out.
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let Some(picked) = app.dialog().file().set_title("Choose a project folder").blocking_pick_folder() else { return Ok(None) };
+    let folder = picked.into_path().map_err(|e| e.to_string())?.display().to_string();
+    remember_project(&app.state::<Shared>(), &folder)?;
+    Ok(Some(folder))
+}
+
+#[tauri::command]
+fn set_project(shared: State<Shared>, folder: String) -> Result<(), String> {
+    if !PathBuf::from(&folder).is_dir() {
+        return Err(format!("The folder {folder} is not there any more."));
+    }
+    remember_project(&shared, &folder)
+}
+
+/// Open Windows voice typing (the Win+H shortcut) for the text box that has the cursor.
+#[tauri::command]
+fn dictate() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
+        }
+        const WIN: u8 = 0x5B;
+        const H: u8 = 0x48;
+        const UP: u32 = 2;
+        // SAFETY: keybd_event takes plain values and has no memory-safety requirements.
+        unsafe {
+            keybd_event(WIN, 0, 0, 0);
+            keybd_event(H, 0, 0, 0);
+            keybd_event(H, 0, UP, 0);
+            keybd_event(WIN, 0, UP, 0);
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 #[tauri::command]
 fn quit(app: AppHandle, shared: State<Shared>) {
     if let Some(bridge) = &shared.bridge {
         bridge.set_ready(false); // hand anything held back to the terminal
     }
+    shared.agents.stop_all();
     app.exit(0);
 }
 
@@ -166,11 +255,17 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let machine = machine_name();
 
     let handle = app.handle().clone();
-    let sink: bridge::Sink = Box::new(move |message| {
+    let sink: Sink = Arc::new(move |message| {
         let _ = handle.emit("relay", message);
     });
-    let options = bridge::Options { port: cfg.port(), token: cfg.token(), hold: Duration::from_secs(cfg.hold_seconds()), lan: cfg.flag("lan") };
-    let (bridge, bridge_error) = match Bridge::start(options, sink) {
+    let options = bridge::Options {
+        port: cfg.port(),
+        token: cfg.token(),
+        hold: Duration::from_secs(cfg.hold_seconds()),
+        hold_own: Duration::from_secs(hooks::OWN_HOLD_SECONDS),
+        lan: cfg.flag("lan"),
+    };
+    let (bridge, bridge_error) = match Bridge::start(options, sink.clone()) {
         Ok(bridge) => (Some(bridge), None),
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => (None, Some(format!("Port {} is in use. If the old bridge is still running (npm start), close it, then open Edge Relay again.", cfg.port()))),
         Err(e) => (None, Some(format!("Could not listen on port {}: {e}", cfg.port()))),
@@ -197,8 +292,18 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    // Sessions the app runs itself are told to the hook server, which then waits longer for an answer.
+    let for_sessions = bridge.clone();
+    let on_session: agent::OnSession = Arc::new(move |session| {
+        if let Some(bridge) = &for_sessions {
+            bridge.mark_own(session);
+        }
+    });
+    let agents = Arc::new(Agents::new(sink, on_session, agent::find_claude(cfg.text("claudePath").as_deref())));
+    agents.set_extra(cfg.list("claudeArgs"));
+
     let wanted = cfg.text("monitor");
-    app.manage(Shared { config: Mutex::new(cfg), bridge, bridge_error, machine, notice: Mutex::new(notice) });
+    app.manage(Shared { config: Mutex::new(cfg), bridge, agents, bridge_error, machine, notice: Mutex::new(notice) });
 
     let window = app.get_webview_window("main").ok_or("the main window is missing")?;
     place(&window, wanted);
@@ -215,8 +320,20 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![ready, decide, status, set_hooks, set_autostart, set_lan, next_screen, quit])
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            ready, decide, status, set_hooks, set_autostart, set_lan, next_screen, quit, agent_start, agent_send, agent_interrupt, agent_stop,
+            pick_folder, set_project, dictate
+        ])
         .setup(setup)
-        .run(tauri::generate_context!())
-        .expect("Edge Relay could not start");
+        .build(tauri::generate_context!())
+        .expect("Edge Relay could not start")
+        .run(|app, event| {
+            // However the app closes, no Claude Code process is left running behind it.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(shared) = app.try_state::<Shared>() {
+                    shared.agents.stop_all();
+                }
+            }
+        });
 }

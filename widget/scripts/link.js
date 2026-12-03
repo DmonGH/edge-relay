@@ -78,6 +78,7 @@
 
     function onMessage(m) {
       if (closed || !m) return;
+      if (m.type === 'agent' || m.type === 'agent_exit') return void (window.RelayChat && window.RelayChat.onAgent(m));
       if (m.type === 'release') {
         const id = held.get(m.hold);
         if (id) state.decide(id, 'terminal');

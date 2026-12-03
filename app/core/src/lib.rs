@@ -1,11 +1,16 @@
 //! Everything Edge Relay does that is not a window: its own settings, the Claude Code hook entries, and the
 //! small local server those hooks report to.
 
+pub mod agent;
 pub mod bridge;
 pub mod config;
 pub mod hooks;
 
 use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Receives what the window should see, as one JSON message at a time.
+pub type Sink = Arc<dyn Fn(serde_json::Value) + Send + Sync>;
 
 /// The signed-in user's home folder.
 pub fn home_dir() -> PathBuf {

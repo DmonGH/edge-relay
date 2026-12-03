@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{self, Read},
     net::SocketAddr,
     sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex},
@@ -18,14 +18,17 @@ use tiny_http::{Header, Method, Request, Response, Server};
 const MAX_BODY: u64 = 2 * 1024 * 1024;
 const MAX_HELD: usize = 64;
 
-/// Receives what the window should see: `{"type":"hook","evt":{..},"hold":"id"|null}` when an event
-/// arrives, and `{"type":"release","hold":"id"}` when a held request ran out of time.
-pub type Sink = Box<dyn Fn(Value) + Send + Sync>;
+// The window is sent `{"type":"hook","evt":{..},"hold":"id"|null}` when an event arrives, and
+// `{"type":"release","hold":"id"}` when a held request ran out of time.
+pub use crate::Sink;
 
 pub struct Options {
     pub port: u16,
     pub token: String,
     pub hold: Duration,
+    /// How long to hold for a session the app runs itself. There is no terminal to fall back to there:
+    /// an unanswered request is refused, so it waits much longer.
+    pub hold_own: Duration,
     /// Listen on the network, so the person's other machines can report here (with the pairing code).
     pub lan: bool,
 }
@@ -33,6 +36,8 @@ pub struct Options {
 pub struct Bridge {
     token: String,
     hold: Duration,
+    hold_own: Duration,
+    own: Mutex<HashSet<String>>,
     lan: bool,
     port: u16,
     ready: AtomicBool,
@@ -79,6 +84,8 @@ impl Bridge {
         let bridge = Arc::new(Bridge {
             token: crate::config::normalize_code(&options.token),
             hold: options.hold,
+            hold_own: options.hold_own,
+            own: Mutex::new(HashSet::new()),
             lan: options.lan,
             port,
             ready: AtomicBool::new(false),
@@ -99,6 +106,11 @@ impl Bridge {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Mark a session as one the app runs itself.
+    pub fn mark_own(&self, session: &str) {
+        self.own.lock().unwrap().insert(session.to_owned());
     }
 
     /// The window says whether it is up and listening. Until it is, nothing is held.
@@ -178,7 +190,9 @@ impl Bridge {
     /// Pass one event to the window and work out what to tell Claude Code.
     fn hook(&self, evt: Value) -> Value {
         let asks = evt.get("hook_event_name").and_then(Value::as_str) == Some("PermissionRequest");
-        if !(asks && self.ready.load(Ordering::SeqCst) && !self.hold.is_zero()) {
+        let own = evt.get("session_id").and_then(Value::as_str).is_some_and(|s| self.own.lock().unwrap().contains(s));
+        let hold = if own { self.hold_own } else { self.hold };
+        if !(asks && self.ready.load(Ordering::SeqCst) && !hold.is_zero()) {
             (self.sink)(json!({ "type": "hook", "evt": evt, "hold": null }));
             return json!({});
         }
@@ -194,7 +208,7 @@ impl Bridge {
             held.insert(id.clone(), sender);
         }
         (self.sink)(json!({ "type": "hook", "evt": evt, "hold": id }));
-        let decision = receiver.recv_timeout(self.hold);
+        let decision = receiver.recv_timeout(hold);
         match decision.as_deref() {
             Ok("allow") => json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } }),
             Ok("deny") => json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "deny", "message": "Denied from the Edge Relay touch screen." } } }),
@@ -220,10 +234,10 @@ mod tests {
     fn start(hold_ms: u64, lan: bool) -> (Arc<Bridge>, mpsc::Receiver<Value>) {
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let sink: Sink = Box::new(move |v| {
+        let sink: Sink = Arc::new(move |v| {
             let _ = tx.lock().unwrap().send(v);
         });
-        let bridge = Bridge::start(Options { port: 0, token: TOKEN.into(), hold: Duration::from_millis(hold_ms), lan }, sink).unwrap();
+        let bridge = Bridge::start(Options { port: 0, token: TOKEN.into(), hold: Duration::from_millis(hold_ms), hold_own: Duration::from_millis(hold_ms * 4), lan }, sink).unwrap();
         (bridge, rx)
     }
 
@@ -327,6 +341,21 @@ mod tests {
         seen.recv_timeout(Duration::from_secs(2)).unwrap();
         bridge.set_ready(false);
         assert_eq!(asking.join().unwrap(), (200, json!({})));
+    }
+
+    #[test]
+    fn a_session_the_app_runs_itself_is_held_longer() {
+        let (bridge, seen) = start(150, false);
+        bridge.set_ready(true);
+        bridge.mark_own("s1");
+        let port = bridge.port();
+        let started = Instant::now();
+        let asking = thread::spawn(move || post(port, ASK));
+        let hold = seen.recv().unwrap()["hold"].as_str().unwrap().to_owned();
+        thread::sleep(Duration::from_millis(300)); // past the ordinary hold
+        assert!(bridge.decide(&hold, "allow"));
+        assert_eq!(asking.join().unwrap().1["hookSpecificOutput"]["decision"]["behavior"], "allow");
+        assert!(started.elapsed() >= Duration::from_millis(300));
     }
 
     #[test]

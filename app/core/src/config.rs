@@ -82,6 +82,16 @@ impl Config {
         self.save()
     }
 
+    /// A list of texts, such as the project folders used lately.
+    pub fn list(&self, name: &str) -> Vec<String> {
+        self.raw.get(name).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+    }
+
+    pub fn set_list(&mut self, name: &str, values: &[String]) -> io::Result<()> {
+        self.raw.insert(name.into(), Value::Array(values.iter().cloned().map(Value::String).collect()));
+        self.save()
+    }
+
     pub fn text(&self, name: &str) -> Option<String> {
         self.raw.get(name).and_then(Value::as_str).map(str::to_owned)
     }

@@ -10,6 +10,9 @@ pub const EVENTS: &[&str] = &[
     "Notification", "Stop", "SubagentStart", "SubagentStop",
 ];
 
+/// The longest a permission request waits on the screen (for sessions the app runs itself).
+pub const OWN_HOLD_SECONDS: u64 = 570;
+
 const MARK: &str = "/hooks?source=edge-relay";
 
 pub struct Options<'a> {
@@ -33,8 +36,9 @@ fn entry(event: &str, o: &Options) -> Value {
             "type": "http",
             "url": format!("http://{}:{}{}", o.host, o.port, MARK),
             "headers": { "X-Edge-Relay-Token": o.token, "X-Edge-Relay-Machine": o.machine },
-            // The app answers a permission request within hold_seconds. Everything else returns at once.
-            "timeout": if event == "PermissionRequest" { o.hold_seconds + 15 } else { 5 },
+            // A permission request is held until someone answers on the screen, within OWN_HOLD_SECONDS at
+            // the longest. Everything else returns at once.
+            "timeout": if event == "PermissionRequest" { o.hold_seconds.max(OWN_HOLD_SECONDS) + 15 } else { 5 },
         }]
     })
 }
@@ -163,7 +167,7 @@ mod tests {
         merge(&mut s, &O).unwrap();
         assert_eq!(s["hooks"]["Stop"].as_array().unwrap().len(), 2);
         assert_eq!(s["hooks"]["PermissionRequest"].as_array().unwrap().len(), 1);
-        assert_eq!(s["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"], 105);
+        assert_eq!(s["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"], 585);
         assert_eq!(s["hooks"]["Stop"][1]["hooks"][0]["url"], "http://localhost:4517/hooks?source=edge-relay");
         assert!(s["hooks"].get("SessionStart").is_none());
         assert!(has_ours(&s));

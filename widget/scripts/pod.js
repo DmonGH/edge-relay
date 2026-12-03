@@ -20,6 +20,11 @@
   let smooth = true;
   const tiles = new Map(); // session id -> tile
   let order = []; // session ids, left to right
+  // In the Windows app the first face is home: a resting character with "Tap to talk to Claude".
+  const HOME = '~home';
+  const HOME_SESSION = { id: HOME, title: 'Claude', project: 'Claude', machine: '', status: 'idle', startedAt: 0 };
+  const homeOn = () => !!window.RelayChat;
+  let openId = null; // the session whose conversation is open beside its face
 
   // ------------------------------------------------------------------ wasm
   function bytesFromBase64(b64) {
@@ -93,6 +98,10 @@
       leaving: false,
     };
     canvas.setAttribute('aria-label', s.title || s.project || 'Session');
+    if (s.id === HOME) {
+      el.classList.add('is-home');
+      window.RelayChat.decorateHome(el.querySelector('.tile-face'));
+    }
     tile.ask.addEventListener('click', (e) => onDecide(tile, e));
     tile.reader.querySelector('.reader-close').addEventListener('click', () => closeReader(tile));
     dragScroll(tile.reader.querySelector('.reader-body'));
@@ -169,6 +178,20 @@
     if (i < 0 || (i >= first && i < first + fit)) return;
     const to = i < first ? i : i - fit + 1;
     track.scrollTo({ left: to * col, behavior: 'smooth' });
+  }
+
+  /** Open mode: one face stays, the others fold away, and the conversation takes the rest of the strip. */
+  function applyOpen() {
+    const target = openId === null ? null : tiles.has(openId) ? openId : HOME;
+    root.classList.toggle('is-open', target !== null);
+    for (const tile of tiles.values()) tile.el.classList.toggle('is-open', tile.id === target);
+    if (target !== null) track.scrollLeft = 0;
+  }
+
+  function setOpen(id) {
+    if (id === openId) return;
+    openId = id;
+    applyOpen();
   }
 
   track.addEventListener('scroll', showDots, { passive: true });
@@ -301,6 +324,7 @@
   function feed() {
     if (!module) return;
     const list = latest.sessions.filter((s) => s.status !== 'ended');
+    if (homeOn()) list.unshift(HOME_SESSION);
     const ids = new Set(list.map((s) => s.id));
 
     for (const tile of [...tiles.values()]) if (!ids.has(tile.id)) removeTile(tile);
@@ -319,7 +343,10 @@
       if (tile.wasm) feedTile(tile, s);
       showAsk(tile, s);
       if (!tile.reader.hidden) fillReader(tile);
+      tile.el.classList.toggle('is-own', !!(window.RelayChat && window.RelayChat.isOwn(s.id)));
     }
+    applyOpen();
+    if (window.RelayChat) window.RelayChat.refresh();
     showDots();
     showNote();
   }
@@ -339,17 +366,18 @@
     if (!st) return null;
     if (st.bridgeError) return ['Edge Relay cannot listen', st.bridgeError, 'Quit', 'quit'];
     if (linkState !== 'live') return null;
+    if (!st.claudeFound) return ['Claude Code was not found', 'Edge Relay runs Claude Code for you, so it has to be installed on this computer. Install it, run claude once in a terminal to sign in, then open Edge Relay again.', 'Quit', 'quit'];
     if (!st.hooksInstalled) {
       const why = st.notice ? st.notice : 'One tap adds Edge Relay to Claude Code\u2019s settings, so every session reports here. A copy of the settings file is kept first.';
       return ['Connect Claude Code', why, 'Connect Claude Code', 'connect'];
     }
-    return ['Ready. No sessions yet', 'Start Claude Code in any project and send it a message. It appears here with its first message. Sessions that were already open need a restart first.', 'Preview with demo data', 'demo'];
+    return null; // the home face is the screen
   }
 
   function showNote() {
     const count = latest.sessions.filter((s) => s.status !== 'ended').length;
     const fromApp = appNote();
-    const web = NOTES[linkState];
+    const web = homeOn() ? (linkState === 'live' || linkState === 'demo' ? null : NOTES[linkState]) : NOTES[linkState];
     const note = count ? null : fromApp || (web && [web[0], web[1], web[2] ? 'Preview with demo data' : '', 'demo', true]);
     root.classList.toggle('is-empty', !!note);
     $('hint').hidden = !note;
@@ -479,6 +507,11 @@
   }
 
   function openReader(tile) {
+    if (window.RelayChat) {
+      // In the app a tap opens the conversation; a tap on the face beside an open one goes back.
+      if (openId) return window.RelayChat.close();
+      return tile.id === HOME ? window.RelayChat.talk() : window.RelayChat.open(tile.id);
+    }
     if (tile.approval) return; // the buttons are what matters now
     tile.readerKey = '';
     fillReader(tile);
@@ -555,8 +588,17 @@
       else window.RelayApp.act(act);
     });
     // For the app's settings panel.
-    window.RelayPod = { demo: (on) => link.demo(on), refresh: () => showNote(), state: () => linkState };
+    window.RelayPod = {
+      demo: (on) => link.demo(on),
+      refresh: () => showNote(),
+      state: () => linkState,
+      session: (id) => latest.sessions.find((s) => s.id === id && s.status !== 'ended') || null,
+      decide: (id, decision) => link.decide(id, decision),
+      setOpen,
+    };
     if (window.RelayApp) window.RelayApp.attach();
+    if (window.RelayChat) window.RelayChat.attach();
+    feed();
     layout();
     requestAnimationFrame(frame);
     window.__pod = { tiles, now }; // for tests

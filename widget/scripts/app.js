@@ -13,7 +13,9 @@
   function refresh() {
     return call('status')
       .then((st) => {
+        const first = !app.status;
         app.status = st;
+        if (first && window.RelayChat) window.RelayChat.setProject(st.project || '', st.projects || []);
       })
       .catch(() => {})
       .then(() => {

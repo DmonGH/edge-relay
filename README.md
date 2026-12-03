@@ -22,7 +22,15 @@ The app is the easiest way to run Edge Relay. It is one program with the bridge 
 
 What it changes on your computer: it adds its hook entries to `%USERPROFILE%\.claude\settings.json` (a copy of the file is kept beside it first, and **Disconnect** in the settings takes the entries out again), keeps its own settings in `%USERPROFILE%\.edge-relay`, and adds a start-up entry for itself.
 
-On the screen: each session has its own character, side by side. Tap a session to read its last reply in full, and **Close** to go back. When a session asks for permission, **Allow**, **Deny** and **Ask in terminal** appear on it. With more sessions than fit, swipe sideways.
+On the screen:
+
+- **Home** is the resting character with **Tap to talk to Claude**. Tap it, say or type what you want, and send. The app starts Claude Code itself in the project folder shown above the character (tap the folder to change it). No terminal is needed. Claude Code has to be installed and signed in on the computer.
+- **Tap to talk** opens Windows voice typing (the same as pressing Win+H) in the message box. Your words appear there, and **Send** sends them.
+- **A conversation** shows the whole reply as it is written, every command and file Claude touches (tap a row for its output), and **Allow** / **Deny** when it asks for permission. **Stop** halts a reply, **End** closes the conversation, **Back** returns to all sessions.
+- Sessions you start in a terminal still appear beside the others. Tap one to read its last reply; they are answered in their terminal.
+- With more sessions than fit, swipe sideways.
+
+Two optional entries in `%USERPROFILE%\.edge-relay\config.json`: `"claudePath"` if Claude Code is somewhere the app does not look, and `"claudeArgs"`, a list of extra arguments for every session the app starts, for example `["--model", "opus"]`.
 
 If you used the bridge from the command line before (`npm start`), close it before opening the app: both listen on port 4517.
 
