@@ -613,6 +613,7 @@
     const tile = tiles.get(id || HOME);
     if (!tile || !tile.wasm) return;
     tile.talking = mode === 1;
+    tile.talkMode = mode;
     if (tile.id === HOME && mode) track.scrollLeft = 0;
     if (mode) {
       args(tile.wasm, POD_ID);
@@ -627,7 +628,9 @@
   /** How loud the voice is, 0 to 1: the listening character answers it. */
   function level(v) {
     const tile = tiles.get(HOME);
-    if (tile && tile.wasm) tile.wasm.pw_level(Math.max(0, Math.min(4, Math.round(v * 5))));
+    if (!tile) return;
+    tile.voice = Math.max(0, Math.min(1, v));
+    if (tile.wasm) tile.wasm.pw_level(Math.max(0, Math.min(4, Math.round(v * 5))));
   }
 
   // ------------------------------------------------------------------ draw
@@ -667,24 +670,33 @@
           wasm.pw_play(scene, t);
         }
       }
-      // Home asleep: its own drawing, on every frame. Talking to it wakes it: it springs up, and only then
-      // does the engine's listening scene take over. Left alone again, it settles back to sleep.
+      // Home is drawn by hand on every frame (sleep.js): asleep until someone talks to it, then it springs
+      // up, leans in and answers the voice, and thinks while the words are read. Left alone, it dozes off.
       if (tile.sleeper) {
         const S = window.RelaySleep;
-        const resting = !/^home:(?!note)/.test(root.dataset.voice || '') && !tile.talking;
+        const resting = !/^home:(?!note)/.test(root.dataset.voice || '') && !tile.talkMode;
         if (resting !== tile.dozing) {
           if (tile.dozing === undefined) tile.dozedAt = -S.DOZE_MS;
           else if (resting) tile.dozedAt = t;
           else tile.wokeAt = t;
           tile.dozing = resting;
         }
-        const awake = resting ? S.dozing(t - tile.dozedAt) : S.waking(t - tile.wokeAt);
-        const shown = resting || t - tile.wokeAt < S.WAKE_MS - 150; // the last of the spring fades into listening
-        if (shown !== tile.asleep) {
-          tile.asleep = shown;
-          tile.el.classList.toggle('is-asleep', shown);
+        const dt = Math.min(50, t - (tile.poseAt || t));
+        tile.poseAt = t;
+        const up = !resting && t - tile.wokeAt > S.WAKE_MS * 0.55; // lean in from the top of the spring
+        const toward = (now, goal, ms) => now + (goal - now) * (1 - Math.exp(-dt / ms));
+        tile.listenK = toward(tile.listenK || 0, up && tile.talkMode !== 2 ? 1 : 0, 140);
+        tile.thinkK = toward(tile.thinkK || 0, up && tile.talkMode === 2 ? 1 : 0, 140);
+        tile.sleeper.draw(tile.sleepCtx, t, {
+          awake: resting ? S.dozing(t - tile.dozedAt) : S.waking(t - tile.wokeAt),
+          listen: tile.listenK,
+          think: tile.thinkK,
+          level: tile.voice || 0,
+        });
+        if (!tile.asleep) {
+          tile.asleep = true;
+          tile.el.classList.add('is-asleep'); // the hand-drawn character is the one on show
         }
-        if (resting || t - tile.wokeAt < S.WAKE_MS + 200) tile.sleeper.draw(tile.sleepCtx, t, awake);
       }
       // A send scene on a session's face ends by itself.
       if (tile.sendUntil && t >= tile.sendUntil) {

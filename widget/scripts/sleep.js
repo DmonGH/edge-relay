@@ -1,5 +1,5 @@
-// The home character asleep: Autonomous's own character art, cut into its parts and moved by hand so it
-// breathes on every display frame instead of stepping between a few drawn poses.
+// The home character, asleep, waking, listening and thinking: Autonomous's own character art, cut into its
+// parts and moved by hand on every display frame instead of stepping between a few drawn poses.
 //
 // The art is one resting pose taken from the character player (pw_sprite). It is split into legs, body and
 // two arms by its own shape, its eyes are closed, and then: the chest fills and empties on a slow breath
@@ -120,20 +120,17 @@
       }
     }
     const image = new ImageData(data, SIZE, SIZE);
-    const awakeData = data.slice(); // before the eyes are shut: the body it wakes up with
+    // The eyes are painted out of the art and drawn by hand instead, so they can close, open, blink and widen.
+    let eyeInk = '#181010';
     for (const e of eyes) {
       const skin = at(e.x0 - 9, (e.y0 + e.y1) >> 1);
       const inkAt = at(e.x0 + 2, (e.y0 + e.y1) >> 1);
-      const lid = [data[inkAt], data[inkAt + 1], data[inkAt + 2]];
-      const h = e.y1 - e.y0 + 1;
-      const shutTop = e.y0 + Math.round(h * 0.62);
-      const shutEnd = shutTop + Math.max(4, Math.round(h * 0.22));
+      eyeInk = `rgb(${data[inkAt]}, ${data[inkAt + 1]}, ${data[inkAt + 2]})`;
+      const c = [data[skin], data[skin + 1], data[skin + 2]];
       for (let y = e.y0 - 4; y <= e.y1 + 4; y++) {
         for (let x = e.x0 - 5; x <= e.x1 + 5; x++) {
           const i = at(x, y);
-          const shut = y >= shutTop && y < shutEnd;
-          const c = shut ? lid : [data[skin], data[skin + 1], data[skin + 2]];
-                    data[i] = c[0];
+          data[i] = c[0];
           data[i + 1] = c[1];
           data[i + 2] = c[2];
         }
@@ -141,11 +138,7 @@
     }
     // The art's edges were softened against the room's colour. Turn that into real see-through edges, so
     // the character sits cleanly on its shadow and on itself where the parts overlap.
-    soften(awakeData);
-    wg.putImageData(new ImageData(awakeData, SIZE, SIZE), 0, 0);
-    const bodyAwake = cut(whole, bx0, y0, bx1 - bx0 + 1, by1 - y0 + 1);
     soften(data);
-    wg.clearRect(0, 0, SIZE, SIZE);
     wg.putImageData(image, 0, 0);
     function soften(data) {
     const flat = data.slice();
@@ -191,13 +184,19 @@
     }
 
     /**
-     * Draw it at time `t` (ms) into a context scaled to the face's 720 grid. `awake` is how far out of sleep
-     * it is: 0 asleep, 1 standing with its eyes open. It may dip below 0 (gathering itself before it gets up)
-     * and pass 1 (the stretch at the top of the spring).
+     * Draw it at time `t` (ms) into a context scaled to the face's 720 grid. The pose:
+     *   awake   0 asleep, 1 standing with its eyes open. It may dip below 0 (gathering itself before it gets
+     *           up) and pass 1 (the stretch at the top of the spring).
+     *   listen  0 to 1: how far it has leaned in to listen.
+     *   level   0 to 1: how loud the voice is, which it answers with its whole body.
+     *   think   0 to 1: it has the words and is reading them back to itself.
      */
-    function draw(g, t, awake) {
-      const a = awake || 0;
+    function draw(g, t, pose) {
+      const a = (pose && pose.awake) || 0;
       const up = Math.max(0, Math.min(1, a));
+      const listen = up * ((pose && pose.listen) || 0);
+      const level = listen * ((pose && pose.level) || 0);
+      const think = up * ((pose && pose.think) || 0);
       if (still) t = BREATH_MS * 0.4;
       g.clearRect(0, 0, SIZE, SIZE);
       g.imageSmoothingEnabled = true;
@@ -206,36 +205,100 @@
       const b = breath(phase) * (1 - up);
       const over = Math.max(0, a - 1); // stretched past standing
       const dip = Math.max(0, -a); // crouched below sleeping
+      // Awake it is never quite still: a slow bob while it listens, a quicker one while it thinks.
+      const bob = still ? 0 : listen * Math.sin(t / 290) + think * 1.4 * Math.sin(t / 110);
+      const sway = still ? 0 : listen * Math.sin(t / 730);
 
-      // Asleep it sits low on its legs; a breath lifts it a little and fills it out.
-      const sink = legH * (0.42 * (1 - up) + 0.3 * dip - 0.5 * over);
-      const lift = 7 * b;
+      // Asleep it sits low on its legs; a breath lifts it a little and fills it out. Listening, it stands
+      // tall and a voice makes it swell.
+      const sink = legH * (0.42 * (1 - up) + 0.3 * dip - 0.5 * over - 0.04 * listen - 0.07 * level);
+      const lift = 7 * b + 2.5 * bob;
       const bodyBottom = foot - legH + sink - lift;
-      const sx = 1 + 0.022 * b + 0.1 * dip - 0.12 * over;
-      const sy = 1 + 0.034 * b - 0.1 * dip + 0.16 * over;
+      const sx = 1 + 0.022 * b + 0.1 * dip - 0.12 * over + 0.035 * level - 0.006 * bob;
+      const sy = 1 + 0.034 * b - 0.1 * dip + 0.16 * over + 0.03 * listen + 0.05 * level + 0.008 * bob;
       const bw = parts.body.w * sx;
       const bh = parts.body.h * sy;
       const left = cx - bw / 2;
       const top = bodyBottom - bh;
 
       // The floor's shadow gathers under it as it settles.
-      const shade = 300 + 16 * (1 - b) * (1 - up) - 30 * over;
+      const shade = 300 + 16 * (1 - b) * (1 - up) - 30 * over - 14 * level;
       g.fillStyle = 'rgba(10, 8, 7, .5)';
       g.beginPath();
       g.roundRect(cx - shade / 2, foot - 12, shade, 22, 11);
       g.fill();
 
+      // It leans a little toward whoever is talking, turning about its feet.
+      g.save();
+      g.translate(cx, foot);
+      g.rotate((0.9 * listen + 0.8 * sway) * (Math.PI / 180));
+      g.translate(-cx, -foot);
       part(g, parts.legs, bx0, bodyBottom - 1, 1, (foot - bodyBottom + 1) / legH);
-      // The arms hang a little lower in sleep, and ride on the body: one motion, not two.
-      const armDrop = parts.body.h * (0.14 * (1 - up) + 0.05 * dip - 0.2 * over);
+      // The arms hang a little lower in sleep, lift with a voice, and ride on the body: one motion, not two.
+      const armDrop = parts.body.h * (0.14 * (1 - up) + 0.05 * dip - 0.2 * over - 0.05 * listen - 0.1 * level);
       part(g, parts.armL, left - parts.armL.w + 1, top + armDrop * sy, 1, sy);
       part(g, parts.armR, left + bw - 1, top + armDrop * sy, 1, sy);
-      part(g, a > 0.3 ? bodyAwake : parts.body, left, top, sx, sy);
+      part(g, parts.body, left, top, sx, sy);
+
+      // The eyes: a line when asleep, opening as it wakes, wider at a loud voice, with a blink now and then.
+      const blinkAt = (t + 900) % 3700;
+      const blink = up >= 1 && !still && blinkAt < 150 ? Math.sin((Math.PI * blinkAt) / 150) : 0;
+      const open = Math.max(0, Math.min(1, (a - 0.15) / 0.35)) * (1 - blink);
+      g.fillStyle = eyeInk;
+      for (const e of eyes) {
+        const w = (e.x1 - e.x0 + 1) * sx;
+        const h0 = (e.y1 - e.y0 + 1) * sy;
+        const h = Math.max(4.5, h0 * (0.2 + (0.8 + 0.22 * level) * open));
+        const midShut = top + (e.y0 - y0) * sy + h0 * 0.73;
+        const midOpen = top + (e.y0 - y0) * sy + h0 * (0.5 - 0.14 * think); // thinking, it looks up
+        const mid = midShut + (midOpen - midShut) * open;
+        const wide = w + 6 * (1 - open); // a closed eye is a little wider than an open one
+        const x = left + ((e.x0 + e.x1 + 1) / 2 - bx0) * sx - wide / 2;
+        g.beginPath();
+        g.roundRect(x, mid - h / 2, wide, h, Math.min(3, h / 2));
+        g.fill();
+      }
+      g.restore();
+
+      const headX = left + bw * 0.86;
+      const headY = top - 6;
+      // Thinking: three dots over its head, each lighting in turn.
+      if (think > 0.01) {
+        for (let k = 0; k < 3; k++) {
+          const pulse = still ? 0.6 : 0.5 + 0.5 * Math.sin(t / 150 - k * 1.1);
+          g.globalAlpha = think * (0.3 + 0.6 * pulse);
+          g.fillStyle = '#f4ece4';
+          const r = 7 + 2 * pulse;
+          g.beginPath();
+          g.roundRect(cx - 30 + k * 30 - r, top - 34 - 5 * pulse - r, r * 2, r * 2, 3);
+          g.fill();
+        }
+        g.globalAlpha = 1;
+      }
+      // Listening: soft arcs either side, more of them and brighter the louder the voice.
+      if (listen > 0.01) {
+        const midY = top + bh * 0.42;
+        g.lineCap = 'round';
+        g.lineWidth = 6;
+        g.strokeStyle = '#f2c98a';
+        for (const side of [-1, 1]) {
+          for (let k = 0; k < 3; k++) {
+            const reach = Math.max(0, Math.min(1, level * 3.4 - k * 0.75 + 0.22));
+            if (reach <= 0) continue;
+            const wave = still ? 0 : Math.sin(t / 170 - k * 0.9);
+            const r = 26 + k * 17 + 3 * wave;
+            const edge = cx + side * (bw / 2 + parts.armL.w + 26);
+            g.globalAlpha = listen * reach * (0.85 - 0.2 * k);
+            g.beginPath();
+            g.arc(edge - side * 8, midY, r, side > 0 ? -0.62 : Math.PI - 0.62, side > 0 ? 0.62 : Math.PI + 0.62);
+            g.stroke();
+          }
+        }
+        g.globalAlpha = 1;
+      }
       if (up >= 1) return;
 
       // A Z for each breath out, and the two before it still on their way up.
-      const headX = left + bw * 0.86;
-      const headY = top - 6;
       for (let n = 0; n < 6; n++) {
         const k = n % 3; // three to a breath: small, then larger
         const born = (Math.floor(t / BREATH_MS) - (n < 3 ? 0 : 1)) * BREATH_MS + BREATH_MS * 0.42 + k * 560;
