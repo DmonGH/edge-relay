@@ -37,7 +37,7 @@
     $('voice').hidden = !(job && job.mode === 'home' && next !== 'idle');
     $('chatMic').classList.toggle('is-live', !!job && job.mode === 'chat' && active());
     // The home character plays its own scenes: listening, then sending while the words are read.
-    const scene = job && job.mode === 'home' ? (next === 'starting' || next === 'listening' ? 1 : next === 'reading' ? 2 : 0) : 0;
+    const scene = job ? (next === 'starting' || next === 'listening' ? 1 : next === 'reading' ? 2 : 0) : 0;
     if (scene !== shownScene && window.RelayPod) {
       shownScene = scene;
       window.RelayPod.talk(scene);
@@ -137,6 +137,12 @@
       }
       case 'empty':
         if (job.onPartial) job.onPartial('');
+        if (job.mode !== 'home') {
+          const j = job;
+          end();
+          if (j.onFail) j.onFail('I did not catch that. Tap the character to try again.');
+          break;
+        }
         note('I did not catch that. Tap me to try again.');
         break;
       case 'cancelled':
@@ -160,7 +166,7 @@
     // Rise quickly, fall gently: reads as lively without flicker.
     level += (goal - level) * Math.min(1, dt * (goal > level ? 18 : 6));
     document.documentElement.style.setProperty('--voice', level.toFixed(3));
-    if (job && job.mode === 'home' && window.RelayPod) window.RelayPod.level(heard ? Math.max(0.25, level) : level);
+    if (job && window.RelayPod) window.RelayPod.level(heard ? Math.max(0.25, level) : level);
 
     if (phase === 'idle' && level < 0.01) {
       level = 0;

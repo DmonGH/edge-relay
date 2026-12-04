@@ -50,6 +50,7 @@ fn main() {
             "ready" => { bridge.set_ready(true); json!(null) }
             "start" => res(agents.start(Path::new(&text("folder")), None)),
             "send" => res(agents.send(&text("id"), &text("text")).map(|_| String::new())),
+            "mode" => res(agents.set_mode(&text("id"), &text("mode")).map(|_| String::new())),
             "interrupt" => res(agents.interrupt(&text("id")).map(|_| String::new())),
             "stop" => { agents.stop(&text("id")); json!(null) }
             "suggest" => match agents.suggest(&text("prompt"), &text("reply")) { Ok(list) => json!({ "ok": list }), Err(e) => json!({ "error": e }) },
