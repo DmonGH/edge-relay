@@ -75,6 +75,11 @@
       '<button type="button" class="ask-btn ask-later" data-act="terminal">Ask in terminal</button>' +
       '</div>' +
       '<div class="next" hidden></div>' +
+      '<div class="card"><canvas class="card-face" width="320" height="320"></canvas><div class="card-body">' +
+      '<div class="card-top"><b class="card-name"></b><span class="card-state"></span></div>' +
+      '<div class="card-asked"></div><div class="card-line"></div>' +
+      '<div class="card-ask"><button type="button" class="ask-btn ask-allow" data-act="allow">Allow</button>' +
+      '<button type="button" class="ask-btn ask-deny" data-act="deny">Deny</button></div></div></div>' +
       '<div class="reader" hidden><div class="reader-head"><div><div class="reader-name"></div><div class="reader-state"></div></div>' +
       '<button type="button" class="reader-close" aria-label="Close">Close</button></div><div class="reader-body"></div></div></div>';
     const canvas = el.querySelector('canvas');
@@ -118,6 +123,11 @@
       window.RelayChat.send(b.textContent);
     });
     tile.ask.addEventListener('click', (e) => onDecide(tile, e));
+    tile.card = el.querySelector('.card');
+    if (s.id === HOME) tile.card.remove(); // home is never a card
+    else el.appendChild(tile.card); // beside the face, not on it: the card is shown when the face is not
+    tile.mini = tile.card.querySelector('.card-face').getContext('2d');
+    tile.card.querySelector('.card-ask').addEventListener('click', (e) => onDecide(tile, e));
     tile.reader.querySelector('.reader-close').addEventListener('click', () => closeReader(tile));
     dragScroll(tile.reader.querySelector('.reader-body'));
     bindTouch(tile);
@@ -173,18 +183,33 @@
 
   // ---------------------------------------------------------------- layout
   let fit = 1;
+  let compact = false; // more sessions than faces fit: they become small cards beside home
   function layout() {
     const w = root.clientWidth;
     const h = root.clientHeight;
     const face = Math.min(w, h) || 1;
     fit = Math.max(1, Math.floor(w / face));
+    const home = tiles.has(HOME) ? 1 : 0;
+    const n = order.length - home;
+    compact = fit >= 2 && order.length > fit;
+    root.classList.toggle('is-compact', compact);
+    if (compact) {
+      // Up to three cards in one column, then two columns, then three: as many as are easy to read at once.
+      const room = w - home * face;
+      const cols = Math.max(1, Math.min(n <= 3 ? 1 : n <= 8 ? 2 : 3, Math.floor(room / 420)));
+      const rows = Math.ceil(n / cols);
+      track.style.setProperty('--cols', cols);
+      track.style.setProperty('--rows', rows);
+      track.style.setProperty('--vis', Math.min(4, Math.max(rows, 3))); // rows on screen at once; more scroll
+      track.scrollLeft = 0;
+    }
     const shown = Math.max(1, Math.min(order.length, fit));
     track.style.setProperty('--col', w / shown + 'px');
     showDots();
   }
 
   function showDots() {
-    const pages = order.length > fit;
+    const pages = order.length > fit && !compact;
     dots.hidden = !pages;
     if (!pages) return;
     if (dots.children.length !== order.length) {
@@ -204,6 +229,7 @@
   }
 
   function reveal(tile) {
+    if (compact) return void tile.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     const col = track.clientWidth / fit;
     const i = order.indexOf(tile.id);
     const first = Math.round(track.scrollLeft / col);
@@ -270,11 +296,11 @@
     const t = now();
     const prev = tile.seen;
 
-    const name = (s.title || s.project || 'Session') + '\u0001' + (s.machine || '');
+    const name = labelOf(s) + '\u0001' + (s.machine || '');
     if (name !== tile.name) {
       tile.name = name;
       wasm.pw_roster_begin();
-      args(wasm, POD_ID, s.title || s.project || 'Session', s.machine || 'This computer', 'Claude Code');
+      args(wasm, POD_ID, labelOf(s), s.machine || 'This computer', 'Claude Code');
       wasm.pw_roster_row();
       args(wasm, '', '', '', 'Claude Code');
       wasm.pw_roster_end();
@@ -349,6 +375,50 @@
     prev.question = q;
   }
 
+  // Two sessions in one project would carry the same name: the later ones get a number.
+  const labels = new Map();
+  const labelOf = (s) => labels.get(s.id) || s.title || s.project || 'Session';
+  function nameAll(list) {
+    labels.clear();
+    const seen = new Map();
+    const byAge = list.filter((s) => s.id !== HOME).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+    const count = new Map();
+    for (const s of byAge) {
+      const base = s.title || s.project || 'Session';
+      count.set(base, (count.get(base) || 0) + 1);
+    }
+    for (const s of byAge) {
+      const base = s.title || s.project || 'Session';
+      const k = (seen.get(base) || 0) + 1;
+      seen.set(base, k);
+      labels.set(s.id, count.get(base) > 1 ? base + ' ' + k : base);
+    }
+  }
+
+  function ago(ms) {
+    const m = Math.floor(Math.max(0, ms) / 60000);
+    return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd';
+  }
+
+  /** The small card a session becomes when there are more of them than faces fit. */
+  function showCard(tile, s) {
+    if (tile.id === HOME) return;
+    const asking = !!(s.approval && !s.approval.inTerminal);
+    const state = asking ? 'Asking' : STATUS[s.status] || '';
+    const line = s.approval ? questionText(s) : s.status === 'working' ? activityText(s) || 'Thinking it through' : plain(s.lastMessage) || (s.status === 'done' ? 'Finished.' : 'Nothing yet');
+    const key = [labelOf(s), s.status, asking, s.lastPrompt, line, ago(latest.serverTime - (s.statusSince || latest.serverTime))].join('\u0001');
+    tile.mood = asking ? 'ask' : s.status === 'working' ? 'work' : s.status === 'idle' ? 'rest' : 'still';
+    if (key === tile.cardKey) return;
+    tile.cardKey = key;
+    const c = tile.card;
+    c.dataset.state = asking ? 'asking' : s.status;
+    c.querySelector('.card-name').textContent = labelOf(s);
+    c.querySelector('.card-state').textContent = state + (s.statusSince ? ' \u00b7 ' + ago(latest.serverTime - s.statusSince) : '');
+    c.querySelector('.card-asked').textContent = s.lastPrompt ? plain(s.lastPrompt) : '';
+    c.querySelector('.card-line').textContent = line.length > 260 ? line.slice(0, 258) + '\u2026' : line;
+    c.querySelectorAll('.is-sent').forEach((b) => b.classList.remove('is-sent'));
+  }
+
   const besideOf = (tile) => (window.RelayChat && tile.id === openId ? window.RelayChat.beside(tile.id) : null);
 
   /** A finished turn beside its open conversation: the answer is already there to read, so the face offers what to say next. */
@@ -403,6 +473,7 @@
     const list = latest.sessions.filter((s) => s.status !== 'ended');
     if (homeOn()) list.unshift(HOME_SESSION);
     const ids = new Set(list.map((s) => s.id));
+    nameAll(list);
 
     for (const tile of [...tiles.values()]) if (!ids.has(tile.id)) removeTile(tile);
     // Keep the order steady: a session takes the next place on the right and stays there.
@@ -414,6 +485,7 @@
     }
     layout();
     root.classList.toggle('is-solo', order.length === 1);
+    root.classList.toggle('has-home', tiles.has(HOME));
 
     for (const s of list) {
       const tile = tiles.get(s.id);
@@ -421,6 +493,7 @@
       if (tile.wasm) feedTile(tile, s);
       showAsk(tile, s);
       showNext(tile, s);
+      showCard(tile, s);
       if (!tile.reader.hidden) fillReader(tile);
       tile.el.classList.toggle('is-own', !!(window.RelayChat && window.RelayChat.isOwn(s.id)));
     }
@@ -509,7 +582,7 @@
       track.classList.remove('is-dragging');
     };
     c.addEventListener('pointerdown', (e) => {
-      if (e.button || tile.pointer || e.target.closest('.ask, .next, .reader, .home-ui')) return;
+      if (e.button || tile.pointer || e.target.closest('.ask, .card-ask, .next, .reader, .home-ui')) return;
       tile.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: 'tap', scroll: track.scrollLeft, mouse: e.pointerType === 'mouse' };
       if (tile.pointer.mouse) {
         try {
@@ -534,7 +607,7 @@
     let finger = null;
     c.addEventListener('touchstart', (e) => {
       const f = e.changedTouches[0];
-      finger = e.target.closest('.ask, .next, .reader, .home-ui') ? null : { id: f.identifier, x: f.clientX, y: f.clientY };
+      finger = e.target.closest('.ask, .card-ask, .next, .reader, .home-ui') ? null : { id: f.identifier, x: f.clientX, y: f.clientY };
     }, { passive: true });
     c.addEventListener('touchend', (e) => {
       const f = [...e.changedTouches].find((x) => finger && x.identifier === finger.id);
@@ -731,12 +804,30 @@
           tile.el.classList.toggle('is-asleep', on); // the hand-drawn character is the one on show
         }
       }
+      // A card's own small character: thinking while its session works, dozing when there is nothing to do.
+      if (compact && openId === null && tile.id !== HOME) {
+        if (!tile.sleeper) rig(tile);
+        if (tile.sleeper) {
+          const g = tile.mini;
+          const dtm = Math.min(50, t - (tile.miniAt || t));
+          tile.miniAt = t;
+          const ease = (v, goal) => v + (goal - v) * (1 - Math.exp(-dtm / 220));
+          tile.miniUp = ease(tile.miniUp === undefined ? 1 : tile.miniUp, tile.mood === 'rest' ? 0 : 1);
+          tile.miniThink = ease(tile.miniThink || 0, tile.mood === 'work' ? 1 : 0);
+          const k = 320 / SIZE;
+          const z = 1.75; // closer in: the card shows the character, not its room
+          g.setTransform(k * z, 0, 0, k * z, (SIZE / 2) * k * (1 - z), 400 * k * (1 - z) + 20);
+          tile.sleeper.draw(g, t + (tile.phase || (tile.phase = Math.random() * 4000)), { awake: tile.miniUp, listen: 0, think: tile.miniThink, level: 0 });
+        }
+      }
       // A send scene on a session's face ends by itself.
       if (tile.sendUntil && t >= tile.sendUntil) {
         tile.sendUntil = 0;
         wasm.pw_talk(0, t);
         feed();
       }
+      // A face that is not on show is not drawn: its card is. It picks up where its session is when it is opened.
+      if (compact && openId === null && tile.id !== HOME) continue;
       // While the character listens its sound waves are drawn from the clock: redraw on every display frame.
       // A scene played alone has no clock of the screen's behind it: redraw it on the character's own beat.
       const always = tile.talking || ((tile.playing >= 0 || tile.sendUntil) && t - tile.lastAt >= 60);
