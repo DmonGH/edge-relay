@@ -210,6 +210,11 @@ fn agent_send(shared: State<Shared>, id: String, text: String) -> Result<(), Str
 }
 
 #[tauri::command]
+fn agent_mode(shared: State<Shared>, id: String, mode: String) -> Result<(), String> {
+    shared.agents.set_mode(&id, &mode)
+}
+
+#[tauri::command]
 fn agent_interrupt(shared: State<Shared>, id: String) -> Result<(), String> {
     shared.agents.interrupt(&id)
 }
@@ -517,7 +522,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            ready, decide, status, set_hooks, set_autostart, set_lan, next_screen, quit, agent_start, agent_send, agent_interrupt, agent_stop,
+            ready, decide, status, set_hooks, set_autostart, set_lan, next_screen, quit, agent_start, agent_send, agent_mode, agent_interrupt, agent_stop,
             pick_folder, set_project, voice_start, voice_stop, voice_cancel, project_scan, update_now, set_auto_update, suggest
         ])
         .setup(setup)

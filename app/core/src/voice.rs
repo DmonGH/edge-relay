@@ -199,6 +199,13 @@ pub enum Verdict {
 /// Decides when someone has started talking and when they are done.
 pub struct Endpointer {
     noise: f32,
+    /// The quietest the room has been lately, one value per 20 ms, newest last.
+    lately: std::collections::VecDeque<f32>,
+    /// How loud the voice has been, falling away slowly.
+    peak: f32,
+    /// Sound that has been going since the microphone opened: how many frames, and the quietest of them.
+    /// It is a voice if it later drops away, and a hum if it never does.
+    opening: Option<(u32, f32)>,
     run: u32,
     pub heard: bool,
     quiet_ms: u32,
@@ -208,7 +215,7 @@ pub struct Endpointer {
 
 impl Default for Endpointer {
     fn default() -> Self {
-        Self { noise: 0.004, run: 0, heard: false, quiet_ms: 0, total_ms: 0, rest: Vec::new() }
+        Self { noise: 0.004, lately: std::collections::VecDeque::new(), peak: 0.0, opening: Some((0, f32::MAX)), run: 0, heard: false, quiet_ms: 0, total_ms: 0, rest: Vec::new() }
     }
 }
 
@@ -220,6 +227,12 @@ impl Endpointer {
     /// Longest single recording.
     pub const MAX_MS: u32 = 120_000;
 
+    /// Whether there is anything worth reading when the listening is ended by hand: a voice, or sound that has
+    /// been going since the microphone opened and has not yet been told apart from a hum.
+    pub fn sounded(&self) -> bool {
+        self.heard || matches!(self.opening, Some((n, _)) if n >= 6)
+    }
+
     pub fn push(&mut self, samples: &[f32]) -> Verdict {
         self.rest.extend_from_slice(samples);
         let mut at = 0;
@@ -228,7 +241,32 @@ impl Endpointer {
             let level = rms(&self.rest[at..at + FRAME]);
             at += FRAME;
             self.total_ms += 20;
-            let voiced = level > (self.noise * 3.0).max(0.012);
+            // A fan, a hum or an open microphone gain can sit above any fixed line for good, and then quiet never
+            // comes. So the room's level is also taken from the quietest moments of the last three seconds (speech
+            // has gaps, a hum does not), and sound well under the voice's own level counts as quiet too.
+            self.lately.push_back(level);
+            if self.lately.len() > 150 {
+                self.lately.pop_front();
+            }
+            let floor = self.lately.iter().copied().fold(f32::MAX, f32::min);
+            self.peak = (self.peak * 0.998).max(level);
+            let over_line = level > (self.noise * 3.0).max(0.012);
+            let over_room = over_line && level > floor * 2.5;
+            let voiced = over_room && (!self.heard || level > self.peak * 0.18);
+            // Someone who is already talking when the microphone opens has no quiet before them to be measured
+            // against. That shows when the sound drops away: a hum never does.
+            let mut steady = false;
+            if let Some((n, low)) = self.opening {
+                if over_line && !voiced && level * 2.5 >= low.min(level) {
+                    self.opening = Some((n + 1, low.min(level)));
+                    steady = true;
+                } else {
+                    if n >= 6 && level * 2.5 < low {
+                        self.heard = true;
+                    }
+                    self.opening = None;
+                }
+            }
             if voiced {
                 self.run += 1;
                 self.quiet_ms = 0;
@@ -239,7 +277,9 @@ impl Endpointer {
                 self.run = 0;
                 self.quiet_ms += 20;
                 // Follow the room's own hum, slowly, so a noisy room does not count as talking.
-                self.noise = self.noise * 0.95 + level * 0.05;
+                if !steady {
+                    self.noise = self.noise * 0.95 + level * 0.05;
+                }
             }
             if self.heard && self.quiet_ms >= Self::QUIET_MS {
                 verdict = Verdict::Finished;
@@ -308,7 +348,7 @@ pub fn listen(audio: Receiver<Vec<f32>>, control: Receiver<Control>, rec: Arc<dy
                 over.store(true, Ordering::SeqCst);
                 return say(&sink, "error", json!({ "detail": detail }));
             }
-            Ok(Control::Finish) => break if ear.heard { Verdict::Finished } else { Verdict::Nothing },
+            Ok(Control::Finish) => break if ear.sounded() { Verdict::Finished } else { Verdict::Nothing },
             Err(_) => {}
         }
         let chunk = match audio.recv_timeout(Duration::from_millis(20)) {
@@ -322,7 +362,7 @@ pub fn listen(audio: Receiver<Vec<f32>>, control: Receiver<Control>, rec: Arc<dy
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => {
-                if ear.heard {
+                if ear.sounded() {
                     break Verdict::Finished;
                 }
                 over.store(true, Ordering::SeqCst);
@@ -545,6 +585,20 @@ mod tests {
         assert_eq!(e.push(&tone(1000, 0.001)), Verdict::Going); // a pause mid-sentence
         assert_eq!(e.push(&tone(400, 0.2)), Verdict::Going);
         assert_eq!(e.push(&tone(1500, 0.001)), Verdict::Finished);
+    }
+
+    #[test]
+    fn endpointer_finishes_over_a_steady_hum() {
+        // A fan or a hot microphone: well above the fixed line, all the time.
+        let mut e = Endpointer::default();
+        assert_eq!(e.push(&tone(1500, 0.03)), Verdict::Going);
+        assert!(!e.heard, "a hum is not a voice");
+        assert_eq!(e.push(&tone(800, 0.2)), Verdict::Going);
+        assert!(e.heard);
+        assert_eq!(e.push(&tone(600, 0.03)), Verdict::Going);
+        assert_eq!(e.push(&tone(500, 0.25)), Verdict::Going);
+        assert_eq!(e.push(&tone(1300, 0.03)), Verdict::Going);
+        assert_eq!(e.push(&tone(200, 0.03)), Verdict::Finished);
     }
 
     #[test]

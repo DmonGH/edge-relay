@@ -135,15 +135,26 @@
       tile.cur = makeCanvas();
       tile.prev = makeCanvas();
       tile.wasm = wasm;
-      if (tile.sleepCanvas && window.RelaySleep) {
-        tile.sleeper = window.RelaySleep.make(wasm);
-        const g = tile.sleepCanvas.getContext('2d');
-        g.scale(2, 2);
-        tile.sleepCtx = g;
-      }
+      if (tile.sleepCanvas) rig(tile);
       feed();
     });
     return tile;
+  }
+
+  /** The hand-moved character for a face (see sleep.js). Home always has one; a session gets one the first time it is talked to. */
+  function rig(tile) {
+    if (tile.sleeper || !tile.wasm || !window.RelaySleep) return;
+    if (!tile.sleepCanvas) {
+      tile.sleepCanvas = document.createElement('canvas');
+      tile.sleepCanvas.className = 'sleep';
+      tile.sleepCanvas.width = tile.sleepCanvas.height = SIZE * 2;
+      tile.canvas.after(tile.sleepCanvas);
+    }
+    tile.sleeper = window.RelaySleep.make(tile.wasm);
+    if (!tile.sleeper) return;
+    const g = tile.sleepCanvas.getContext('2d');
+    g.scale(2, 2);
+    tile.sleepCtx = g;
   }
 
   function removeTile(tile) {
@@ -593,7 +604,8 @@
   function openReader(tile) {
     if (window.RelayChat) {
       // In the app a tap opens the conversation; a tap on the face beside an open one goes back.
-      if (openId) return window.RelayChat.close();
+      // Beside an open conversation the face is the microphone: tap to talk, tap again to stop.
+      if (openId) return window.RelayChat.tapFace();
       return tile.id === HOME ? window.RelayChat.talk() : window.RelayChat.open(tile.id);
     }
     if (tile.approval) return; // the buttons are what matters now
@@ -608,17 +620,29 @@
   }
 
   // ----------------------------------------------------------------- voice
-  /** The home character's own voice scenes: 1 listening, 2 sending, 0 back to rest. */
-  function talk(mode, id) {
-    const tile = tiles.get(id || HOME);
-    if (!tile || !tile.wasm) return;
-    tile.talking = mode === 1;
-    tile.talkMode = mode;
-    if (tile.id === HOME && mode) track.scrollLeft = 0;
-    if (mode) {
-      args(tile.wasm, POD_ID);
-      tile.wasm.pw_follow(now()); // its room first: the voice scenes open from there
+  /** The face that is being talked to: the one beside the open conversation, else home. */
+  const heard = () => tiles.get(openId !== null && tiles.has(openId) ? openId : HOME);
+
+  /** Voice, shown by the character itself: 1 listening, 2 reading what was said, 0 over. */
+  function talk(mode) {
+    const tile = mode ? heard() : null;
+    for (const other of tiles.values()) {
+      if (other === tile || !other.talkMode) continue;
+      other.talkMode = 0;
+      other.talking = false;
+      other.voice = 0;
+      other.el.classList.remove('is-hearing');
+      if (other.id === HOME && other.wasm) other.wasm.pw_talk(0, now());
     }
+    if (!tile || !tile.wasm) return;
+    rig(tile);
+    tile.talkMode = mode;
+    tile.el.classList.add('is-hearing');
+    if (tile.id !== HOME) return; // a session's own scene carries on underneath
+    tile.talking = mode === 1;
+    if (openId === null) track.scrollLeft = 0;
+    args(tile.wasm, POD_ID);
+    tile.wasm.pw_follow(now()); // its room first: the voice scenes open from there
     tile.wasm.pw_talk(mode, now());
   }
 
@@ -627,10 +651,10 @@
 
   /** How loud the voice is, 0 to 1: the listening character answers it. */
   function level(v) {
-    const tile = tiles.get(HOME);
+    const tile = heard();
     if (!tile) return;
     tile.voice = Math.max(0, Math.min(1, v));
-    if (tile.wasm) tile.wasm.pw_level(Math.max(0, Math.min(4, Math.round(v * 5))));
+    if (tile.id === HOME && tile.wasm) tile.wasm.pw_level(Math.max(0, Math.min(4, Math.round(v * 5))));
   }
 
   // ------------------------------------------------------------------ draw
@@ -674,10 +698,13 @@
       // up, leans in and answers the voice, and thinks while the words are read. Left alone, it dozes off.
       if (tile.sleeper) {
         const S = window.RelaySleep;
-        const resting = !/^home:(?!note)/.test(root.dataset.voice || '') && !tile.talkMode;
+        const home = tile.id === HOME;
+        const resting = !(home && /^home:(?!note)/.test(root.dataset.voice || '')) && !tile.talkMode;
         if (resting !== tile.dozing) {
-          if (tile.dozing === undefined) tile.dozedAt = -S.DOZE_MS;
-          else if (resting) tile.dozedAt = t;
+          if (tile.dozing === undefined) {
+            tile.dozedAt = -S.DOZE_MS;
+            tile.wokeAt = t; // a face first drawn while it is talked to starts by springing up
+          } else if (resting) tile.dozedAt = t;
           else tile.wokeAt = t;
           tile.dozing = resting;
         }
@@ -687,15 +714,21 @@
         const toward = (now, goal, ms) => now + (goal - now) * (1 - Math.exp(-dt / ms));
         tile.listenK = toward(tile.listenK || 0, up && tile.talkMode !== 2 ? 1 : 0, 140);
         tile.thinkK = toward(tile.thinkK || 0, up && tile.talkMode === 2 ? 1 : 0, 140);
-        tile.sleeper.draw(tile.sleepCtx, t, {
-          awake: resting ? S.dozing(t - tile.dozedAt) : S.waking(t - tile.wokeAt),
-          listen: tile.listenK,
-          think: tile.thinkK,
-          level: tile.voice || 0,
-        });
-        if (!tile.asleep) {
-          tile.asleep = true;
-          tile.el.classList.add('is-asleep'); // the hand-drawn character is the one on show
+        // Home is this character all the time. A session's face is, only while it is talked to: it steps in
+        // for the engine's scene, and steps back out once the words are on their way.
+        const shown = home || !resting || t - tile.dozedAt < 260;
+        if (shown) {
+          tile.sleeper.draw(tile.sleepCtx, t, {
+            awake: home ? (resting ? S.dozing(t - tile.dozedAt) : S.waking(t - tile.wokeAt)) : S.waking(t - tile.wokeAt),
+            listen: tile.listenK,
+            think: tile.thinkK,
+            level: tile.voice || 0,
+          });
+        }
+        const on = home || !resting;
+        if (on !== !!tile.asleep) {
+          tile.asleep = on;
+          tile.el.classList.toggle('is-asleep', on); // the hand-drawn character is the one on show
         }
       }
       // A send scene on a session's face ends by itself.

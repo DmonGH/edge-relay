@@ -339,3 +339,30 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .tile.is-asleep .sleep { opacity: 1; }
 .tile.is-asleep canvas:not(.sleep) { opacity: 0; }
 .tile canvas:not(.sleep) { transition: opacity .18s ease, transform .5s var(--ease); }
+
+/* ---- Beside an open conversation the character is the microphone; the button is only for windows too narrow to show it ---- */
+.chat-mic { display: none; }
+@media (max-aspect-ratio: 2/1) { .chat-mic { display: grid; } }
+.pod.is-open.can-talk .tile.is-open .tile-face::after {
+  content: "Tap me to talk"; position: absolute; left: 0; right: 0; bottom: 6%; text-align: center;
+  font-size: calc(var(--u) * 2.6); font-weight: 600; color: var(--dim); pointer-events: none;
+  animation: hint 4s ease-in-out infinite; transition: opacity .3s ease;
+}
+.pod.is-open.can-talk .tile.is-open.is-hearing .tile-face::after { content: "Listening. Tap me to stop"; animation: none; color: #f0a184; }
+.pod[data-voice$=":reading"].is-open.can-talk .tile.is-open.is-hearing .tile-face::after { content: "Got it"; }
+.tile.is-hearing .next { opacity: 0; pointer-events: none; }
+.next { transition: opacity .2s ease; }
+
+/* ---- How much Claude may do without asking ---- */
+.chat-mode {
+  flex: none; height: calc(var(--u) * 11); padding: 0 calc(var(--u) * 3); border-radius: calc(var(--u) * 3);
+  border: 1px solid var(--line); background: rgba(244, 236, 228, .07); color: var(--ink);
+  font-size: calc(var(--u) * 3); font-weight: 600; white-space: nowrap; transition: transform .18s var(--ease), background .2s;
+}
+.chat-mode::before { content: ""; display: inline-block; width: calc(var(--u) * 1.6); height: calc(var(--u) * 1.6); margin-right: calc(var(--u) * 1.6); border-radius: 50%; background: var(--dim); vertical-align: middle; }
+.chat-mode[data-mode="acceptEdits"]::before { background: #7fb7e6; }
+.chat-mode[data-mode="plan"]::before { background: #e6c35c; }
+.chat-mode[data-mode="auto"]::before, .chat-mode[data-mode="bypassPermissions"]::before { background: #d97757; }
+.chat-mode:active { transform: scale(.96); background: rgba(244, 236, 228, .14); }
+.mode-menu { top: auto; bottom: calc(var(--u) * 16); width: min(60%, calc(var(--u) * 90)); }
+@media (prefers-reduced-motion: reduce) { .pod.is-open.can-talk .tile.is-open .tile-face::after { animation: none; } }

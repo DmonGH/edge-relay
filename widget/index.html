@@ -47,11 +47,13 @@
         <button type="button" class="ask-btn ask-allow" data-act="allow">Allow</button>
         <button type="button" class="ask-btn ask-deny" data-act="deny">Deny</button>
       </div>
+      <div class="chat-menu mode-menu" id="modeMenu" hidden="hidden"></div>
       <form class="chat-form" id="chatForm">
+        <button type="button" class="chat-mode" id="chatMode" aria-label="How much Claude may do without asking">Ask first</button>
         <button type="button" class="chat-mic" id="chatMic" aria-label="Talk, or stop listening">
           <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
         </button>
-        <textarea id="chatText" rows="1" placeholder="Type, or tap the microphone and talk" autocomplete="off" spellcheck="true"></textarea>
+        <textarea id="chatText" rows="1" placeholder="Type, or tap the character and talk" autocomplete="off" spellcheck="true"></textarea>
         <button type="submit" class="chat-send" id="chatSend">Send</button>
       </form>
     </aside>

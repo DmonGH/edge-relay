@@ -83,6 +83,10 @@ pub fn find_claude(configured: Option<&str>) -> Option<Launcher> {
 const SUGGEST_PROMPT: &str = "You suggest what the user of a coding assistant might say next. You are given the last exchange. Reply with a JSON array of exactly 3 strings and nothing else. Each string is a message the user could send next, written in their voice, at most 9 words, specific to this exchange, and each different in kind, for example one to act on the answer, one to check it and one to learn more.";
 
 /// At most `max` characters of `text`: its start, or its end when `tail` is set.
+/// The modes the app offers: ask before changes, edit files freely, plan only, and let Claude judge.
+/// Skipping every check is left out on purpose: that belongs in a sandbox, not on a touch screen.
+pub const MODES: [&str; 4] = ["default", "acceptEdits", "plan", "auto"];
+
 fn clip(text: &str, max: usize, tail: bool) -> String {
     let count = text.chars().count();
     if count <= max {
@@ -238,7 +242,9 @@ impl Agents {
                     }
                     // Only what the conversation view shows goes to the window.
                     let wanted = matches!(kind, "assistant" | "user" | "result" | "stream_event" | "control_response")
-                        || (kind == "system" && matches!(subtype, "init" | "api_retry" | "task_summary"));
+                        || (kind == "system" && matches!(subtype, "init" | "api_retry" | "task_summary"))
+                        // A change of mode, whoever made it (accepting a plan changes it too).
+                        || (kind == "system" && subtype == "status" && message.get("permissionMode").is_some_and(Value::is_string));
                     if wanted {
                         sink(json!({ "type": "agent", "id": agent_id, "msg": message }));
                     }
@@ -272,6 +278,15 @@ impl Agents {
     pub fn interrupt(&self, id: &str) -> Result<(), String> {
         let request = format!("stop-{}", self.next.fetch_add(1, Ordering::SeqCst));
         self.write(id, json!({ "type": "control_request", "request_id": request, "request": { "subtype": "interrupt" } }))
+    }
+
+    /// How much the session may do without asking: one of [`MODES`]. Takes effect from its next step.
+    pub fn set_mode(&self, id: &str, mode: &str) -> Result<(), String> {
+        if !MODES.contains(&mode) {
+            return Err(format!("{mode} is not a mode this app sets."));
+        }
+        let request = format!("mode-{}", self.next.fetch_add(1, Ordering::SeqCst));
+        self.write(id, json!({ "type": "control_request", "request_id": request, "request": { "subtype": "set_permission_mode", "mode": mode } }))
     }
 
     /// End a session: close its input so it can finish cleanly, and make sure it is gone shortly after.
@@ -332,8 +347,10 @@ mod tests {
     const FAKE: &str = r#"echo '{"type":"system","subtype":"init","session_id":"sess-1","cwd":"x"}'
 echo 'not json'
 echo '{"type":"system","subtype":"hook_started"}'
+echo '{"type":"system","subtype":"status","status":"requesting"}'
 while IFS= read -r line; do
   case "$line" in
+    *set_permission_mode*) echo '{"type":"system","subtype":"status","permissionMode":"plan"}' ;;
     *interrupt*) echo '{"type":"control_response","response":{"subtype":"success"}}' ;;
     *) printf '{"type":"result","subtype":"success","echo":%s}\n' "$line" ;;
   esac
@@ -376,6 +393,10 @@ exit 3"#;
 
         agents.interrupt(&id).unwrap();
         assert_eq!(next(&seen)["msg"]["type"], "control_response");
+
+        agents.set_mode(&id, "plan").unwrap();
+        assert_eq!(next(&seen)["msg"]["permissionMode"], "plan"); // the other status chatter was dropped
+        assert!(agents.set_mode(&id, "bypassPermissions").is_err(), "never from the touch screen");
 
         assert_eq!(agents.count(), 1);
         agents.stop(&id);

@@ -78,6 +78,67 @@
     return c;
   }
 
+  // How much Claude may do without asking. The names on the left are Claude Code's own.
+  const MODES = [
+    ['default', 'Ask first', 'Asks before it edits a file or runs a command'],
+    ['acceptEdits', 'Accept edits', 'Edits files without asking, still asks before commands'],
+    ['plan', 'Plan', 'Reads and plans, and changes nothing until you say so'],
+    ['auto', 'Auto', 'Works without asking, and stops itself at anything risky'],
+  ];
+  const MODE_NAME = { default: 'Ask first', manual: 'Ask first', acceptEdits: 'Accept edits', plan: 'Plan', auto: 'Auto', bypassPermissions: 'No checks', dontAsk: 'Never ask' };
+  /** The mode last picked here: what a new conversation starts in. Empty until one is picked: Claude Code's own setting then. */
+  let pickedMode = '';
+  try {
+    pickedMode = localStorage.getItem('relay.mode') || '';
+  } catch (e) {}
+  if (!MODES.some((m) => m[0] === pickedMode)) pickedMode = '';
+
+  const modeOf = () => (view && view.kind === 'agent' && view.convo.mode) || pickedMode || 'default';
+
+  function setMode(mode) {
+    pickedMode = mode;
+    try {
+      localStorage.setItem('relay.mode', mode);
+    } catch (e) {}
+    const c = view && view.kind === 'agent' ? view.convo : null;
+    if (c && c.mode !== mode) {
+      c.modeWas = c.mode;
+      c.mode = mode;
+      // An ended conversation takes the mode when it is picked up again.
+      if (c.status !== 'ended') call('agent_mode', { id: c.id, mode }).catch((e) => modeFailed(c, errorText(e)));
+    }
+    draw();
+  }
+
+  function modeFailed(c, why) {
+    note(c, 'The mode could not be changed' + (why ? ': ' + why : '.'), true);
+    c.mode = c.modeWas || '';
+    schedule();
+  }
+
+  function modeMenu() {
+    const menu = $('modeMenu');
+    if (!menu.hidden) return void (menu.hidden = true);
+    menu.textContent = '';
+    const now = modeOf();
+    for (const [mode, name, what] of MODES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'menu-row' + (mode === now ? ' is-on' : '');
+      const title = document.createElement('b');
+      title.textContent = name;
+      const detail = document.createElement('span');
+      detail.textContent = what;
+      b.append(title, detail);
+      b.addEventListener('click', () => {
+        menu.hidden = true;
+        setMode(mode);
+      });
+      menu.append(b);
+    }
+    menu.hidden = false;
+  }
+
   const convoBySession = (sessionId) => [...convos.values()].find((c) => c.sessionId && c.sessionId === sessionId);
 
   function toolLabel(name, input) {
@@ -99,6 +160,17 @@
     if (m.type === 'system' && m.subtype === 'init') {
       c.sessionId = m.session_id || c.sessionId;
       if (c.status === 'starting') c.status = 'working';
+      if (typeof m.permissionMode === 'string' && !c.mode) c.mode = m.permissionMode;
+      return;
+    }
+    if (m.type === 'system' && m.subtype === 'status') {
+      // The mode changed: picked here, or by Claude Code itself when a plan is accepted.
+      if (typeof m.permissionMode === 'string') c.mode = m.permissionMode === 'manual' ? 'default' : m.permissionMode;
+      return;
+    }
+    if (m.type === 'control_response') {
+      const r = m.response || {};
+      if (r.subtype === 'error' && /^mode-/.test(r.request_id || '')) modeFailed(c, typeof r.error === 'string' ? r.error : '');
       return;
     }
     if (m.type === 'system' && m.subtype === 'task_summary') {
@@ -358,6 +430,9 @@
     log.hidden = mapOn;
     if (mapOn && folder) window.RelayInsight.show(folder);
     $('chatForm').hidden = !canType;
+    $('chatMode').textContent = MODE_NAME[modeOf()] || modeOf();
+    $('chatMode').dataset.mode = modeOf();
+    if (!canType) $('modeMenu').hidden = true;
 
     const a = session && session.approval && !session.approval.inTerminal ? session.approval : null;
     const ask = $('chatAsk');
@@ -371,6 +446,7 @@
 
   /** Tell the screen which face stays beside the panel. */
   function syncOpen() {
+    $('pod').classList.toggle('can-talk', !!view && view.kind !== 'session');
     if (!window.RelayPod) return;
     if (!view) return window.RelayPod.setOpen(null);
     const id = view.kind === 'agent' ? view.convo.sessionId : view.kind === 'session' ? view.id : '';
@@ -382,6 +458,7 @@
     mapOn = false;
     $('chat').hidden = false;
     $('chatMenu').hidden = true;
+    $('modeMenu').hidden = true;
     drawn = null;
     draw();
     syncOpen();
@@ -393,6 +470,7 @@
     view = null;
     $('chat').hidden = true;
     $('chatMenu').hidden = true;
+    $('modeMenu').hidden = true;
     syncOpen();
   }
 
@@ -402,6 +480,8 @@
   /** The microphone button in a conversation: what is said lands in the text box. */
   function listen() {
     if (V().active()) return V().stop();
+    if (!view || view.kind === 'session') return;
+    if (view.kind === 'new' && !project) return void chooseFolder(true);
     const box = $('chatText');
     const original = box.value;
     const before = original ? original.replace(/\s*$/, ' ') : '';
@@ -409,15 +489,16 @@
       box.value = text ? before + text : original;
       grow();
     };
-    box.placeholder = 'Listening. Tap the microphone when you are done.';
-    const rest = () => (box.placeholder = 'Type, or tap the microphone and talk');
+    box.placeholder = 'Listening. It sends when you stop talking.';
+    const rest = () => (box.placeholder = REST_HINT);
     V().start({
       mode: 'chat',
       onPartial: put,
       onText: (text) => {
         rest();
         put(text);
-        box.focus();
+        // Said is sent: no second tap. What was already typed goes with it.
+        if (text) submit();
       },
       onFail: (detail) => {
         rest();
@@ -434,7 +515,18 @@
     }, 300);
   }
 
+  const REST_HINT = 'Type, or tap the character and talk';
   let talkAt = 0;
+
+  /** A tap on the character beside an open conversation: talk to it, or stop talking. */
+  function tapFace() {
+    if (!view) return;
+    if (view.kind === 'session') return close(); // a terminal's session is answered there
+    const now = performance.now();
+    if (now - talkAt < 700) return; // one tap reported twice must not stop what it started
+    talkAt = now;
+    listen();
+  }
 
   /** Home: a tap on the character. Listens, then sends what was said as a new conversation. */
   function talk() {
@@ -560,6 +652,10 @@
     try {
       if (!c) {
         c = newConvo(await call('agent_start', { folder: project }), project);
+        if (pickedMode) {
+          c.mode = pickedMode;
+          call('agent_mode', { id: c.id, mode: pickedMode }).catch(() => {});
+        }
         show({ kind: 'agent', convo: c });
       } else if (c.status === 'ended') {
         // Pick the conversation up where it stopped, in a fresh process.
@@ -568,6 +664,7 @@
         c.id = id;
         c.status = 'starting';
         convos.set(id, c);
+        if (MODES.some((m) => m[0] === c.mode)) call('agent_mode', { id, mode: c.mode }).catch(() => {});
       }
       c.items.push({ kind: 'user', text });
       if (c.status === 'idle') c.status = 'working';
@@ -629,6 +726,10 @@
     $('chatClose').addEventListener('click', close);
     $('chatTitle').addEventListener('click', () => view && view.kind === 'new' && folderMenu());
     $('chatMic').addEventListener('click', listen);
+    $('chatMode').addEventListener('click', modeMenu);
+    document.addEventListener('pointerdown', (e) => {
+      if (!$('modeMenu').hidden && !e.target.closest('#modeMenu, #chatMode')) $('modeMenu').hidden = true;
+    });
     $('chatForm').addEventListener('submit', (e) => {
       e.preventDefault();
       submit();
@@ -689,6 +790,8 @@
     onAgent,
     open,
     talk,
+    tapFace,
+    canTalk: () => !!view && view.kind !== 'session',
     openChat,
     close,
     decorateHome,
