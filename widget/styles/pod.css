@@ -366,3 +366,46 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .chat-mode:active { transform: scale(.96); background: rgba(244, 236, 228, .14); }
 .mode-menu { top: auto; bottom: calc(var(--u) * 16); width: min(60%, calc(var(--u) * 90)); }
 @media (prefers-reduced-motion: reduce) { .pod.is-open.can-talk .tile.is-open .tile-face::after { animation: none; } }
+
+/* ---- More sessions than faces fit: home keeps its place, and the sessions become small cards beside it ---- */
+.card { display: none; }
+.pod.is-compact:not(.is-open) .track {
+  display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); grid-auto-rows: calc((100vh - var(--u) * 4.8 - (var(--vis, 3) - 1) * var(--u) * 1.6) / var(--vis, 3));
+  align-content: center; gap: calc(var(--u) * 1.6); padding: calc(var(--u) * 2.4) calc(var(--u) * 5) calc(var(--u) * 2.4) calc(var(--u) * 1);
+  overflow-x: hidden; overflow-y: auto; scroll-snap-type: none; background: #201c18;
+}
+.pod.is-compact.has-home:not(.is-open) .track { padding-left: calc(var(--face) + var(--u) * 1); }
+.pod.is-compact:not(.is-open) .tile { height: auto; min-height: 0; background: none; touch-action: pan-y; transition: opacity .45s ease, transform .45s var(--ease); }
+.pod.is-compact:not(.is-open) .tile.is-out { opacity: 0; transform: scale(.94); }
+.pod.is-compact:not(.is-open) .tile.is-home { position: fixed; left: 0; top: 0; width: var(--face); height: 100vh; background: var(--bg); }
+.pod.is-compact:not(.is-open) .tile:not(.is-home) .tile-face { display: none; }
+.pod.is-compact:not(.is-open) .tile:not(.is-home) .card {
+  position: absolute; inset: 0; display: flex; align-items: center; gap: calc(var(--u) * 2.4);
+  padding: calc(var(--u) * 2) calc(var(--u) * 3.4) calc(var(--u) * 2) calc(var(--u) * 1.6);
+  border-radius: calc(var(--u) * 4); background: rgba(244, 236, 228, .055); border: 1px solid transparent;
+  transition: background .2s, transform .18s var(--ease), border-color .3s;
+}
+.pod.is-compact:not(.is-open) .tile:not(.is-home):active .card { transform: scale(.985); background: rgba(244, 236, 228, .09); }
+.card-face { flex: none; height: min(100%, calc(var(--u) * 24)); width: auto !important; aspect-ratio: 1; }
+.card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(var(--u) * .7); }
+.card-top { display: flex; align-items: baseline; gap: calc(var(--u) * 2); }
+.card-name { flex: 1; min-width: 0; font-size: calc(var(--u) * 3.5); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-state { flex: none; font-size: calc(var(--u) * 2.4); font-weight: 600; color: var(--dim); white-space: nowrap; }
+.card-state::before { content: ""; display: inline-block; width: calc(var(--u) * 1.5); height: calc(var(--u) * 1.5); margin-right: calc(var(--u) * 1.2); border-radius: 50%; background: rgba(244, 236, 228, .3); }
+.card[data-state="working"] .card-state::before { background: #e6c35c; animation: card-dot 1.4s ease-in-out infinite; }
+.card[data-state="done"] .card-state::before { background: var(--go); }
+.card[data-state="asking"] .card-state::before, .card[data-state="attention"] .card-state::before, .card[data-state="waiting"] .card-state::before { background: #d97757; }
+.card[data-state="asking"] { border-color: rgba(217, 119, 87, .7) !important; background: rgba(217, 119, 87, .1) !important; }
+@keyframes card-dot { 50% { opacity: .35; } }
+.card-asked { font-size: calc(var(--u) * 2.5); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-asked:empty { display: none; }
+.card-asked::before { content: "You: "; opacity: .7; }
+.card-line { font-size: calc(var(--u) * 2.8); line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.card-ask { display: none; gap: calc(var(--u) * 1.4); margin-top: calc(var(--u) * .8); }
+.card[data-state="asking"] .card-ask { display: flex; }
+.card-ask .ask-btn { flex: 0 0 auto; height: calc(var(--u) * 8); padding: 0 calc(var(--u) * 5); font-size: calc(var(--u) * 3); border-radius: calc(var(--u) * 2.4); }
+.card[data-state="asking"] .card-line { -webkit-line-clamp: 1; }
+.pod.is-compact[data-voice^="home"]:not(.is-open) .tile:not(.is-home) { display: none; }
+.pod.is-compact[data-voice^="home"]:not(.is-open) .tile.is-home { width: 100vw; transition: width .6s var(--ease); }
+@media (prefers-reduced-motion: reduce) { .card[data-state="working"] .card-state::before { animation: none; } }
+.card[data-state="asking"] .card-asked { display: none; }
